@@ -1,0 +1,6 @@
+{
+  "name": "CYCLEA",
+  "description": "Parcours d'onboarding mobile pour CYCLEA, application de suivi de santé féminine confidentielle avec glassmorphism, modes clair, sombre et automatique.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
