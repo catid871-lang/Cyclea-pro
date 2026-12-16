@@ -365,8 +365,10 @@ function buildMadovaSystemContext(user: StoredUser, prefs: MadovaPreferencesInpu
           prefs.sharePersonalNotes && entry.notes
             ? `, note="${entry.notes.replaceAll('"', "'")}"`
             : '';
+        const energyText =
+          typeof entry.energy === 'number' ? `${entry.energy}/5` : 'non renseignée';
         lines.push(
-          `- ${entry.date}: flux=${entry.flow}, humeur=${entry.mood}, énergie=${entry.energy}/5, ` +
+          `- ${entry.date}: flux=${entry.flow}, humeur=${entry.mood}, énergie=${energyText}, ` +
             `sommeil=${entry.sleepQuality}/5 (${entry.sleepHours}h), douleur=${entry.painLevel}/5, ` +
             `symptômes=[${entry.symptoms.join(', ') || 'aucun'}]${notePart}`
         );
@@ -816,21 +818,45 @@ export function createCycleaApp(options?: {
       let sbDailyLogs: Record<string, DailyLogEntry> | null = null;
       if (logsRes.status === 'fulfilled' && logsRes.value.ok) {
         const rows = (await logsRes.value.json()) as Record<string, unknown>[];
+        const moodMap: Record<string, DailyLogEntry['mood']> = {
+          very_good: 'happy',
+          good: 'calm',
+          neutral: 'sensitive',
+          low: 'tired',
+          very_low: 'stressed',
+          happy: 'happy',
+          calm: 'calm',
+          sensitive: 'sensitive',
+          tired: 'tired',
+          stressed: 'stressed',
+        };
         sbDailyLogs = {};
         for (const r of rows) {
-          const d = String(r.log_date || r.date || '');
+          const d = String(r.log_date || '');
           if (!d) continue;
+          const rawFlow = String(r.flow_intensity || 'none');
+          const flow: DailyLogEntry['flow'] =
+            rawFlow === 'light' || rawFlow === 'medium' || rawFlow === 'heavy'
+              ? rawFlow
+              : rawFlow === 'spotting'
+              ? 'light'
+              : 'none';
+          const rawEnergy = r.energy_level;
+          const energy =
+            typeof rawEnergy === 'number' && Number.isInteger(rawEnergy) && rawEnergy >= 1 && rawEnergy <= 5
+              ? rawEnergy
+              : null;
           sbDailyLogs[d] = {
             date: d,
-            flow: (r.flow as DailyLogEntry['flow']) || 'none',
+            flow,
             symptoms: Array.isArray(r.symptoms) ? (r.symptoms as DailyLogEntry['symptoms']) : [],
-            mood: (r.mood as DailyLogEntry['mood']) || 'calm',
-            energy: Number(r.energy ?? 3),
-            sleepQuality: Number(r.sleep_quality ?? r.sleepQuality ?? 3),
-            sleepHours: Number(r.sleep_hours ?? r.sleepHours ?? 7.5),
-            painLevel: Number(r.pain_level ?? r.painLevel ?? 0),
+            mood: moodMap[String(r.mood || '')] || 'calm',
+            energy,
+            sleepQuality: 3,
+            sleepHours: 7.5,
+            painLevel: typeof r.pain_level === 'number' ? r.pain_level : 0,
             notes: String(r.notes ?? ''),
-            updatedAt: String(r.updated_at || new Date().toISOString()),
+            updatedAt: String(r.updated_at || r.created_at || new Date().toISOString()),
           };
         }
       }
@@ -872,7 +898,9 @@ export function createCycleaApp(options?: {
             createdAt: sbUser.created_at || nowIso,
             updatedAt: nowIso,
             onboardingCompleted: Boolean(meta.onboarding_completed),
-            language: meta.language === 'en' ? 'en' : 'fr',
+            language: (['fr', 'ln', 'en', 'sw', 'kg', 'lua'] as const).includes(meta.language as 'fr')
+              ? (meta.language as 'fr' | 'ln' | 'en' | 'sw' | 'kg' | 'lua')
+              : 'fr',
             cycleProfile: sbCycleProfile,
             finalSetup: null,
             dailyLogs: sbDailyLogs || {},
@@ -893,7 +921,12 @@ export function createCycleaApp(options?: {
           if (sbCycleProfile) target.cycleProfile = sbCycleProfile;
           if (sbDailyLogs) target.dailyLogs = sbDailyLogs;
           if (sbPrefs) target.madovaPreferences = sbPrefs;
-          if (meta.language === 'en' || meta.language === 'fr') target.language = meta.language;
+          if (
+            typeof meta.language === 'string' &&
+            (['fr', 'ln', 'en', 'sw', 'kg', 'lua'] as const).includes(meta.language as 'fr')
+          ) {
+            target.language = meta.language as 'fr' | 'ln' | 'en' | 'sw' | 'kg' | 'lua';
+          }
           target.updatedAt = nowIso;
         }
         return target;

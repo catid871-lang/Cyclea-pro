@@ -11,6 +11,16 @@ export interface DailyLogEntry extends DailyLogInput {
   updatedAt: string;
 }
 
+export interface CycleHistoryRecord {
+  id: string;
+  startDate: string;
+  endDate: string | null;
+  periodLengthDays: number | null;
+  cycleLengthDays: number | null;
+  source: 'cycle_history' | 'daily_logs';
+  notes?: string;
+}
+
 export interface MadovaMessage {
   id: string;
   role: 'user' | 'madova';

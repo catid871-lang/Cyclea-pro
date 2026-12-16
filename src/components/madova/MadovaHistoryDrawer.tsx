@@ -10,8 +10,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import type { AppLanguage } from '../../shared/validation';
 import type { MadovaThread } from '../../types/app';
 import { CYCLEA_MOTION } from '../../design/tokens';
+import { getIntlLocale } from '../../utils/cycleMath';
 import { GlassButton } from '../ui/GlassButton';
 import { GlassCard } from '../ui/GlassCard';
 import { IconBadge } from '../ui/IconBadge';
@@ -22,7 +24,7 @@ interface MadovaHistoryDrawerProps {
   threads: MadovaThread[];
   activeThreadId?: string;
   saveHistory: boolean;
-  lang: 'fr' | 'en';
+  lang: AppLanguage;
   onClose: () => void;
   onNewChat: () => void;
   onSelectThread: (thread: MadovaThread) => void;
@@ -261,7 +263,7 @@ export function MadovaHistoryDrawer({
                               >
                                 {t.messages.length} message{t.messages.length > 1 ? 's' : ''} ·{' '}
                                 {new Date(t.updatedAt).toLocaleDateString(
-                                  lang === 'en' ? 'en-US' : 'fr-FR'
+                                  getIntlLocale(lang)
                                 )}
                               </p>
                             </button>

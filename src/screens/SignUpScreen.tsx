@@ -6,10 +6,8 @@ import {
   AlertCircle,
   ArrowRight,
   Check,
-  CheckCircle2,
   Lock,
   Mail,
-  RefreshCw,
   ShieldCheck,
   User,
 } from 'lucide-react';
@@ -32,7 +30,6 @@ export function SignUpScreen() {
     clearAuthError,
     updateDraft,
     registerUser,
-    resendConfirmationEmail,
     loginWithGoogle,
     goTo,
   } = useOnboarding();
@@ -41,9 +38,6 @@ export function SignUpScreen() {
   const [isEmailConflict, setIsEmailConflict] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [confirmationEmail, setConfirmationEmail] = useState<string | null>(null);
-  const [resending, setResending] = useState(false);
-  const [resendFeedback, setResendFeedback] = useState('');
 
   useEffect(() => {
     if (authError) {
@@ -82,14 +76,13 @@ export function SignUpScreen() {
     setIsEmailConflict(false);
     updateDraft({ firstName: values.firstName, email: values.email });
     try {
-      const outcome = await registerUser(values);
-      if (outcome.requiresEmailConfirmation) {
-        setConfirmationEmail(outcome.email);
-      }
+      await registerUser(values);
     } catch (err) {
       if (err instanceof ApiError) {
         setServerError(err.message);
-        setIsEmailConflict(err.status === 409);
+        setIsEmailConflict(err.status === 409 || err.code === 'user_already_exists');
+      } else if (err instanceof Error && err.message) {
+        setServerError(err.message);
       } else {
         setServerError('Impossible de finaliser l’inscription pour le moment.');
       }
@@ -111,111 +104,6 @@ export function SignUpScreen() {
       );
     }
   };
-
-  const handleResend = async () => {
-    if (!confirmationEmail || resending) return;
-    setResending(true);
-    setResendFeedback('');
-    setServerError('');
-    try {
-      await resendConfirmationEmail(confirmationEmail);
-      setResendFeedback('Un nouvel e-mail de confirmation vient d’être envoyé.');
-    } catch (err) {
-      setServerError(
-        err instanceof ApiError
-          ? err.message
-          : 'Impossible de renvoyer l’e-mail pour le moment.'
-      );
-    } finally {
-      setResending(false);
-    }
-  };
-
-  if (confirmationEmail) {
-    return (
-      <OnboardingShell stepIndex={3} totalSteps={5}>
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={CYCLEA_MOTION.screenTransition}
-        >
-          <GlassCard variant="frosted" className="p-6 sm:p-8 space-y-5">
-            <div className="flex items-start gap-3.5">
-              <IconBadge size="md" tone="glacier">
-                <Mail className="h-5 w-5 opacity-100" aria-hidden="true" />
-              </IconBadge>
-              <div>
-                <p className="text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
-                  Confirmation requise
-                </p>
-                <h1 className="mt-1 font-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-[#20212B] dark:text-[#F8F7FC]">
-                  Vérifiez votre boîte mail
-                </h1>
-              </div>
-            </div>
-
-            <p className="text-sm leading-relaxed text-[#4C5066] dark:text-[#DCE2EC]">
-              Un lien de confirmation vient d’être envoyé à{' '}
-              <span className="font-semibold text-[#20212B] dark:text-[#F8F7FC]">
-                {confirmationEmail}
-              </span>
-              . Ouvrez ce lien pour activer votre espace privé CYCLEA.
-            </p>
-
-            {serverError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-2xl border border-[#6B3354] dark:border-[#EBA8D1] bg-[#FAECF4] dark:bg-[#1B1E36] p-4 text-sm text-[#20212B] dark:text-[#F8F7FC]"
-              >
-                <AlertCircle
-                  className="h-4 w-4 shrink-0 mt-0.5 opacity-100 text-[#6B3354] dark:text-[#EBA8D1]"
-                  aria-hidden="true"
-                />
-                <p className="font-semibold">{serverError}</p>
-              </div>
-            )}
-
-            {resendFeedback && (
-              <GlassCard variant="inset" className="flex items-center gap-2.5 p-3.5 text-xs font-semibold text-[#20212B] dark:text-[#F8F7FC]">
-                <CheckCircle2 className="h-4 w-4 shrink-0 opacity-100 text-[#3B6488] dark:text-[#B9DDF2]" />
-                <span>{resendFeedback}</span>
-              </GlassCard>
-            )}
-
-            <div className="space-y-3 pt-1">
-              <GlassButton
-                fullWidth
-                onClick={() => goTo('login')}
-                icon={<ArrowRight className="h-4 w-4" />}
-              >
-                J’ai confirmé · Me connecter
-              </GlassButton>
-
-              <GlassButton
-                fullWidth
-                variant="secondary"
-                loading={resending}
-                onClick={handleResend}
-                icon={<RefreshCw className="h-4 w-4" />}
-              >
-                Renvoyer l’e-mail de confirmation
-              </GlassButton>
-
-              <div className="text-center">
-                <button
-                  type="button"
-                  onClick={() => setConfirmationEmail(null)}
-                  className="min-h-[44px] px-3 text-xs font-semibold text-[#4C5066] dark:text-[#DCE2EC] hover:text-[#20212B] dark:hover:text-[#F8F7FC] cursor-pointer"
-                >
-                  Modifier l’adresse e-mail
-                </button>
-              </div>
-            </div>
-          </GlassCard>
-        </motion.div>
-      </OnboardingShell>
-    );
-  }
 
   return (
     <OnboardingShell stepIndex={3} totalSteps={5}>

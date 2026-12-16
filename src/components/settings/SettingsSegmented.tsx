@@ -22,7 +22,7 @@ export function SettingsSegmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className="inline-flex flex-wrap items-center gap-1 rounded-2xl p-1 bg-[#F8F7FC]/70 dark:bg-[#111322]/55 border border-[#FFFFFF]/82 dark:border-[#F8F7FC]/22"
+      className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl p-1 bg-[#F8F7FC]/70 dark:bg-[#111322]/55 border border-[#FFFFFF]/82 dark:border-[#F8F7FC]/22"
     >
       {options.map((opt) => {
         const selected = opt.value === value;

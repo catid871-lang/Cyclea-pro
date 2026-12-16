@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, ArrowRight, CheckCircle2, Lock, Mail, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowRight, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { loginSchema, type LoginInput } from '../shared/validation';
 import { ApiError } from '../services/api';
 import { useOnboarding } from '../context/OnboardingContext';
@@ -22,14 +22,10 @@ export function LoginScreen() {
     updateDraft,
     loginUser,
     loginWithGoogle,
-    resendConfirmationEmail,
     goTo,
   } = useOnboarding();
 
   const [serverError, setServerError] = useState<string>('');
-  const [needsEmailConfirm, setNeedsEmailConfirm] = useState(false);
-  const [resending, setResending] = useState(false);
-  const [resendMessage, setResendMessage] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
 
   useEffect(() => {
@@ -40,7 +36,6 @@ export function LoginScreen() {
 
   const {
     register,
-    watch,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
@@ -52,12 +47,8 @@ export function LoginScreen() {
     },
   });
 
-  const emailValue = watch('email');
-
   const onSubmit = async (values: LoginInput) => {
     setServerError('');
-    setNeedsEmailConfirm(false);
-    setResendMessage('');
     clearAuthError();
     updateDraft({ email: values.email });
     try {
@@ -65,9 +56,6 @@ export function LoginScreen() {
     } catch (err) {
       if (err instanceof ApiError) {
         setServerError(err.message);
-        if (err.code === 'email_not_confirmed') {
-          setNeedsEmailConfirm(true);
-        }
       } else {
         setServerError('Connexion impossible pour le moment. Veuillez réessayer.');
       }
@@ -76,7 +64,6 @@ export function LoginScreen() {
 
   const handleGoogleLogin = async () => {
     setServerError('');
-    setResendMessage('');
     clearAuthError();
     setGoogleLoading(true);
     try {
@@ -88,22 +75,6 @@ export function LoginScreen() {
           ? err.message
           : 'Impossible de lancer la connexion Google pour le moment.'
       );
-    }
-  };
-
-  const handleResendConfirm = async () => {
-    if (!emailValue || resending) return;
-    setResending(true);
-    setResendMessage('');
-    try {
-      await resendConfirmationEmail(emailValue);
-      setResendMessage('Lien de confirmation renvoyé. Consultez votre boîte mail.');
-    } catch (err) {
-      setServerError(
-        err instanceof ApiError ? err.message : 'Renvoi impossible pour le moment.'
-      );
-    } finally {
-      setResending(false);
     }
   };
 
@@ -135,7 +106,7 @@ export function LoginScreen() {
           {serverError && (
             <div
               role="alert"
-              className="mt-5 rounded-2xl border border-[#6B3354] dark:border-[#EBA8D1] bg-[#FAECF4] dark:bg-[#1B1E36] p-4 text-sm text-[#20212B] dark:text-[#F8F7FC] space-y-2"
+              className="mt-5 rounded-2xl border border-[#6B3354] dark:border-[#EBA8D1] bg-[#FAECF4] dark:bg-[#1B1E36] p-4 text-sm text-[#20212B] dark:text-[#F8F7FC]"
             >
               <div className="flex items-start gap-2.5">
                 <AlertCircle
@@ -144,24 +115,7 @@ export function LoginScreen() {
                 />
                 <p className="font-semibold">{serverError}</p>
               </div>
-              {needsEmailConfirm && emailValue && (
-                <button
-                  type="button"
-                  disabled={resending}
-                  onClick={handleResendConfirm}
-                  className="text-xs font-semibold underline underline-offset-4 text-[#3B6488] dark:text-[#B9DDF2] cursor-pointer disabled:opacity-50"
-                >
-                  {resending ? 'Envoi en cours…' : 'Renvoyer l’e-mail de confirmation →'}
-                </button>
-              )}
             </div>
-          )}
-
-          {resendMessage && (
-            <GlassCard variant="inset" className="mt-4 flex items-center gap-2.5 p-3.5 text-xs font-semibold text-[#20212B] dark:text-[#F8F7FC]">
-              <CheckCircle2 className="h-4 w-4 shrink-0 opacity-100 text-[#3B6488] dark:text-[#B9DDF2]" />
-              <span>{resendMessage}</span>
-            </GlassCard>
           )}
 
           <div className="mt-6 space-y-4">

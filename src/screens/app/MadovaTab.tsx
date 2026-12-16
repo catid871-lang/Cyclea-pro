@@ -269,8 +269,10 @@ export function MadovaTab() {
     }
     if (preferences.shareDailyLogs && recentLogs.length > 0) {
       const latest = recentLogs[0];
+      const energyNote =
+        latest.energy !== null ? `Énergie ${latest.energy}/5` : 'Énergie non renseignée';
       parts.push(
-        `Énergie ${latest.energy}/5, sommeil ${latest.sleepHours}h, douleur ${latest.painLevel}/5`
+        `${energyNote}, sommeil ${latest.sleepHours}h, douleur ${latest.painLevel}/5`
       );
     }
     return parts.join(' · ');

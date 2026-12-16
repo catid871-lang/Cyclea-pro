@@ -38,7 +38,7 @@ export function MainAppShell({ children }: MainAppShellProps) {
   };
 
   return (
-    <div className="min-h-[100dvh] w-full flex flex-col">
+    <div className="min-h-[100dvh] w-full overflow-x-clip flex flex-col">
       {/* Compact Sticky Top Bar (56px) */}
       <header className="sticky top-0 z-30 h-14 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-4">
         <div

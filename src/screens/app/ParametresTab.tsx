@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Bell,
@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react';
 import { useOnboarding } from '../../context/OnboardingContext';
+import { getCycleaDict, LANGUAGE_CATALOG } from '../../design/i18n';
 import { useTheme } from '../../context/ThemeContext';
 import { CYCLEA_MOTION } from '../../design/tokens';
 import {
@@ -58,9 +59,28 @@ const MADOVA_STYLE_LABELS = {
 } as const;
 
 export function ParametresTab() {
-  const { user, localeSettings, logoutUser } = useOnboarding();
+  const {
+    user,
+    language,
+    localeSettings,
+    logoutUser,
+    requestedSettingsSection,
+    clearRequestedSettingsSection,
+  } = useOnboarding();
   const { mode } = useTheme();
   const [activeSection, setActiveSection] = useState<SettingsSection | null>(null);
+  const dict = getCycleaDict(language);
+  const sDict = dict.settings;
+
+  useEffect(() => {
+    if (requestedSettingsSection) {
+      setActiveSection(requestedSettingsSection as SettingsSection);
+      clearRequestedSettingsSection();
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  }, [clearRequestedSettingsSection, requestedSettingsSection]);
 
   const selectSection = (next: SettingsSection | null) => {
     setActiveSection(next);
@@ -124,7 +144,7 @@ export function ParametresTab() {
   };
   const madovaSummary = MADOVA_STYLE_LABELS[madovaPrefs.responseStyle || 'balanced'];
 
-  const localeSummary = `${localeSettings.language.toUpperCase()} · ${localeSettings.timeFormat}`;
+  const localeSummary = `${LANGUAGE_CATALOG[localeSettings.language]?.nativeName || localeSettings.language.toUpperCase()} · ${localeSettings.timeFormat}`;
 
   const securitySummary = user?.finalSetup?.biometricLockEnabled
     ? 'Verrou actif'
@@ -142,13 +162,13 @@ export function ParametresTab() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <p className="text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
-              Paramètres · Centre de contrôle
+              {sDict.kicker}
             </p>
             <h1
               className="font-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-[#20212B] dark:text-[#F8F7FC]"
               style={{ textWrap: 'balance' }}
             >
-              Votre espace personnel
+              {sDict.title}
             </h1>
           </div>
 
@@ -158,7 +178,7 @@ export function ParametresTab() {
             icon={<LogOut className="h-4 w-4 opacity-100" />}
             className="self-start sm:self-auto"
           >
-            Se déconnecter
+            {dict.common.logout}
           </GlassButton>
         </div>
 
@@ -190,7 +210,7 @@ export function ParametresTab() {
                 {user?.email || '—'}
               </p>
               <p className="mt-1 text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2] truncate">
-                Modifier la photo, l’identité et les coordonnées
+                {sDict.profilePrompt}
               </p>
             </div>
           </div>
@@ -205,30 +225,30 @@ export function ParametresTab() {
       {/* Group 1: Compte & cycle */}
       <GlassCard className="p-4 sm:p-5 space-y-2">
         <p className="px-3 pt-1 text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
-          Compte & suivi du cycle
+          {sDict.groupAccount}
         </p>
         <div className="divide-y divide-[#FFFFFF]/65 dark:divide-[#F8F7FC]/14">
           <SettingsRow
             icon={<User className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />}
             tone="glacier"
-            title="Mon profil"
-            subtitle="Photo, identité, date de naissance et e-mail"
+            title={sDict.rows.profile.title}
+            subtitle={sDict.rows.profile.subtitle}
             valueText={fullName}
             onClick={() => selectSection('profile')}
           />
           <SettingsRow
             icon={<CalendarHeart className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />}
             tone="rose"
-            title="Mon cycle"
-            subtitle="Durées habituelles, régularité, ovulation et affichage"
+            title={sDict.rows.cycle.title}
+            subtitle={sDict.rows.cycle.subtitle}
             valueText={cycleSummary}
             onClick={() => selectSection('cycle')}
           />
           <SettingsRow
             icon={<Bell className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />}
             tone="lavender"
-            title="Notifications"
-            subtitle="Rappels des règles, suivi quotidien, Madova et leçons"
+            title={sDict.rows.notifications.title}
+            subtitle={sDict.rows.notifications.subtitle}
             valueText={notifSummary}
             onClick={() => selectSection('notifications')}
           />
@@ -238,30 +258,30 @@ export function ParametresTab() {
       {/* Group 2: Expérience & intelligence */}
       <GlassCard className="p-4 sm:p-5 space-y-2">
         <p className="px-3 pt-1 text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
-          Expérience & accompagnement
+          {sDict.groupExperience}
         </p>
         <div className="divide-y divide-[#FFFFFF]/65 dark:divide-[#F8F7FC]/14">
           <SettingsRow
             icon={<Palette className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />}
             tone="glacier"
-            title="Apparence"
-            subtitle="Thème clair, sombre ou auto, taille du texte et confort visuel"
+            title={sDict.rows.appearance.title}
+            subtitle={sDict.rows.appearance.subtitle}
             valueText={THEME_LABELS[mode]}
             onClick={() => selectSection('appearance')}
           />
           <SettingsRow
             icon={<MadovaEmblem size={20} />}
             tone="lavender"
-            title="Madova"
-            subtitle="Accès aux données, ton des réponses, mémoire et discussions"
+            title={sDict.rows.madova.title}
+            subtitle={sDict.rows.madova.subtitle}
             valueText={madovaSummary}
             onClick={() => selectSection('madova')}
           />
           <SettingsRow
             icon={<Globe className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />}
             tone="glacier"
-            title="Langue et région"
-            subtitle="Français ou anglais, formats de date et d’heure"
+            title={sDict.rows.language.title}
+            subtitle={sDict.rows.language.subtitle}
             valueText={localeSummary}
             onClick={() => selectSection('language')}
           />
@@ -271,30 +291,30 @@ export function ParametresTab() {
       {/* Group 3: Confidentialité, sécurité & aide */}
       <GlassCard className="p-4 sm:p-5 space-y-2">
         <p className="px-3 pt-1 text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
-          Confidentialité, sécurité & aide
+          {sDict.groupPrivacy}
         </p>
         <div className="divide-y divide-[#FFFFFF]/65 dark:divide-[#F8F7FC]/14">
           <SettingsRow
             icon={<ShieldCheck className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />}
             tone="glacier"
-            title="Confidentialité"
-            subtitle="Consentements, export JSON complet et purge sélective"
+            title={sDict.rows.privacy.title}
+            subtitle={sDict.rows.privacy.subtitle}
             valueText="Mes données"
             onClick={() => selectSection('privacy')}
           />
           <SettingsRow
             icon={<KeyRound className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />}
             tone="rose"
-            title="Sécurité"
-            subtitle="Mot de passe, biométrie appareil, sessions et suppression"
+            title={sDict.rows.security.title}
+            subtitle={sDict.rows.security.subtitle}
             valueText={securitySummary}
             onClick={() => selectSection('security')}
           />
           <SettingsRow
             icon={<HelpCircle className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />}
             tone="lavender"
-            title="Aide & informations"
-            subtitle="FAQ, contacter l’assistance et cadre non médical"
+            title={sDict.rows.support.title}
+            subtitle={sDict.rows.support.subtitle}
             valueText="Support"
             onClick={() => selectSection('support')}
           />

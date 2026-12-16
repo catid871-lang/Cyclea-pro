@@ -10,6 +10,7 @@ import type {
   ForgotPasswordInput,
   ResetPasswordInput,
   CycleProfileInput,
+  CycleHistoryEntryInput,
   FinalSetupInput,
   DailyLogInput,
   MadovaPreferencesInput,
@@ -129,10 +130,6 @@ export const cycleaApi = {
     return wrapSupabaseCall(() => supabaseAuthService.signUpWithEmail(data));
   },
 
-  resendConfirmation(email: string) {
-    return wrapSupabaseCall(() => supabaseAuthService.resendConfirmationEmail(email));
-  },
-
   login(data: LoginInput) {
     return wrapSupabaseCall(() => supabaseAuthService.loginWithEmail(data));
   },
@@ -217,6 +214,27 @@ export const cycleaApi = {
     return wrapSupabaseCall(async () => {
       await supabaseDataService.clearAllDailyLogs();
       return { ok: true };
+    });
+  },
+
+  async getCycleHistory(_token: string) {
+    return wrapSupabaseCall(async () => {
+      const history = await supabaseDataService.getCycleHistory();
+      return { history };
+    });
+  },
+
+  async addCycleHistoryEntry(_token: string, data: CycleHistoryEntryInput) {
+    return wrapSupabaseCall(async () => {
+      const entry = await supabaseDataService.addCycleHistoryEntry(data);
+      return { entry };
+    });
+  },
+
+  async deleteCycleHistoryEntry(_token: string, id: string) {
+    return wrapSupabaseCall(async () => {
+      await supabaseDataService.deleteCycleHistoryEntry(id);
+      return { ok: true, id };
     });
   },
 

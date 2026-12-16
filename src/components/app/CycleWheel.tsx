@@ -1,10 +1,10 @@
-import type { CycleTrackingPreferencesInput } from '../../shared/validation';
+import type { AppLanguage, CycleTrackingPreferencesInput } from '../../shared/validation';
 import type { CycleSnapshot } from '../../utils/cycleMath';
 
 interface CycleWheelProps {
   snapshot: CycleSnapshot;
   loggedDaysInCycle?: number[];
-  lang?: 'fr' | 'en';
+  lang?: AppLanguage;
   trackingPreferences?: Partial<CycleTrackingPreferencesInput>;
 }
 

@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Globe } from 'lucide-react';
-import type {
-  AppLanguage,
-  DateFormatOption,
-  LocaleSettingsInput,
-  TimeFormatOption,
+import { Check, CheckCircle2, Globe } from 'lucide-react';
+import { getCycleaDict, LANGUAGE_CATALOG } from '../../../design/i18n';
+import {
+  APP_LANGUAGES,
+  type AppLanguage,
+  type DateFormatOption,
+  type LocaleSettingsInput,
+  type TimeFormatOption,
 } from '../../../shared/validation';
 import { ApiError, cycleaApi } from '../../../services/api';
 import { useOnboarding } from '../../../context/OnboardingContext';
@@ -13,6 +15,7 @@ import {
   DEFAULT_NOTIFICATION_SETTINGS,
   DEFAULT_PRIVACY_CONSENTS,
 } from '../../../types/onboarding';
+import { getIntlLocale } from '../../../utils/cycleMath';
 import { GlassButton } from '../../../components/ui/GlassButton';
 import { GlassCard } from '../../../components/ui/GlassCard';
 import { SettingsSegmented } from '../../../components/settings/SettingsSegmented';
@@ -32,14 +35,18 @@ export function LanguageRegionScreen({ onBack }: LanguageRegionScreenProps) {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  const dict = getCycleaDict(state.language);
+  const tLang = dict.settings.languageScreen;
+
   const previewText = useMemo(() => {
     const sample = new Date(2026, 11, 15, 19, 30);
     const pad = (n: number) => String(n).padStart(2, '0');
+    const intlLocale = getIntlLocale(state.language);
     let dateStr = '';
     if (state.dateFormat === 'yyyy-mm-dd') {
       dateStr = `${sample.getFullYear()}-${pad(sample.getMonth() + 1)}-${pad(sample.getDate())}`;
     } else if (state.dateFormat === 'long') {
-      dateStr = sample.toLocaleDateString(state.language === 'en' ? 'en-US' : 'fr-FR', {
+      dateStr = sample.toLocaleDateString(intlLocale, {
         day: 'numeric',
         month: 'long',
         year: 'numeric',
@@ -48,7 +55,7 @@ export function LanguageRegionScreen({ onBack }: LanguageRegionScreenProps) {
       dateStr = `${pad(sample.getDate())}/${pad(sample.getMonth() + 1)}/${sample.getFullYear()}`;
     }
 
-    const timeStr = sample.toLocaleTimeString(state.language === 'en' ? 'en-US' : 'fr-FR', {
+    const timeStr = sample.toLocaleTimeString(intlLocale, {
       hour: '2-digit',
       minute: '2-digit',
       hour12: state.timeFormat === '12h',
@@ -91,12 +98,12 @@ export function LanguageRegionScreen({ onBack }: LanguageRegionScreenProps) {
         privacyConsents: user.privacyConsents || DEFAULT_PRIVACY_CONSENTS,
       });
       syncUserSession(res.user);
-      setSuccessMsg('Langue et formats régionaux enregistrés.');
+      setSuccessMsg(getCycleaDict(nextState.language).settings.languageScreen.saveSuccess);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiError
           ? err.message
-          : 'Impossible de synchroniser les paramètres régionaux.'
+          : getCycleaDict(nextState.language).settings.languageScreen.saveError
       );
     } finally {
       setSaving(false);
@@ -105,9 +112,9 @@ export function LanguageRegionScreen({ onBack }: LanguageRegionScreenProps) {
 
   return (
     <SettingsSubScreen
-      kicker="Paramètres · International"
-      title="Langue et région"
-      subtitle="Choisissez votre langue d’interface et vos formats préférés pour l’affichage des dates et des heures."
+      kicker={tLang.kicker}
+      title={tLang.title}
+      subtitle={tLang.subtitle}
       icon={<Globe className="h-5 w-5 opacity-100" aria-hidden="true" />}
       tone="lavender"
       onBack={onBack}
@@ -115,38 +122,80 @@ export function LanguageRegionScreen({ onBack }: LanguageRegionScreenProps) {
       error={errorMsg}
       success={successMsg}
     >
-      <GlassCard className="p-6 sm:p-8 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#FFFFFF]/65 dark:border-[#F8F7FC]/14">
+      <GlassCard className="p-5 sm:p-8 space-y-6">
+        {/* 6-Language Selector */}
+        <div className="space-y-3 pb-5 border-b border-[#FFFFFF]/65 dark:border-[#F8F7FC]/14">
           <div>
             <p className="text-sm font-semibold text-[#20212B] dark:text-[#F8F7FC]">
-              Langue de l’application
+              {tLang.sectionLanguageTitle}
             </p>
-            <p className="text-xs text-[#4C5066] dark:text-[#DCE2EC] mt-0.5">
-              Français complet ; navigation, calendrier et réponses Madova adaptés en anglais lorsque sélectionné.
+            <p className="text-xs leading-relaxed text-[#4C5066] dark:text-[#DCE2EC] mt-1">
+              {tLang.sectionLanguageHint}
             </p>
           </div>
-          <SettingsSegmented<AppLanguage>
-            ariaLabel="Langue de l'interface"
-            value={state.language}
-            onChange={(lang) => handleSave({ ...state, language: lang })}
-            options={[
-              { value: 'fr', label: 'Français' },
-              { value: 'en', label: 'English' },
-            ]}
-          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {APP_LANGUAGES.map((code: AppLanguage) => {
+              const meta = LANGUAGE_CATALOG[code];
+              const active = state.language === code;
+              const coverageText =
+                state.language === 'en' ? meta.coverageLabelEn : meta.coverageLabelFr;
+
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleSave({ ...state, language: code })}
+                  aria-pressed={active}
+                  className={`min-h-[56px] w-full rounded-2xl px-4 py-3 border text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                    active
+                      ? 'bg-gradient-to-r from-[#B9DDF2] via-[#D9C9F0] to-[#F2C6DE] border-[#FFFFFF] text-[#20212B] shadow-sm'
+                      : 'bg-[#F8F7FC]/55 dark:bg-[#1B1E36]/55 border-[#FFFFFF]/80 dark:border-[#F8F7FC]/18 text-[#20212B] dark:text-[#F8F7FC] hover:bg-[#F8F7FC]/80 dark:hover:bg-[#1B1E36]/80'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">
+                      {meta.nativeName}
+                      {meta.nativeName !== meta.frenchName ? ` · ${meta.frenchName}` : ''}
+                    </p>
+                    <p
+                      className={`mt-0.5 text-[11.5px] truncate ${
+                        active ? 'text-[#20212B]/80' : 'text-[#4C5066] dark:text-[#DCE2EC]'
+                      }`}
+                    >
+                      {coverageText}
+                    </p>
+                  </div>
+
+                  {active && (
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FFFFFF]/90 text-[#20212B]">
+                      <Check className="h-4 w-4 opacity-100" aria-hidden="true" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {LANGUAGE_CATALOG[state.language].coverage === 'essential' && (
+            <p className="text-xs leading-relaxed text-[#4C5066] dark:text-[#DCE2EC] pt-1">
+              {tLang.coverageDisclaimer}
+            </p>
+          )}
         </div>
 
+        {/* Date Format */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#FFFFFF]/65 dark:border-[#F8F7FC]/14">
           <div>
             <p className="text-sm font-semibold text-[#20212B] dark:text-[#F8F7FC]">
-              Format de date
+              {tLang.dateFormatTitle}
             </p>
             <p className="text-xs text-[#4C5066] dark:text-[#DCE2EC]">
-              Appliqué aux journaux et exportations de repères.
+              {tLang.dateFormatHint}
             </p>
           </div>
           <SettingsSegmented<DateFormatOption>
-            ariaLabel="Format de date"
+            ariaLabel={tLang.dateFormatTitle}
             value={state.dateFormat}
             onChange={(dateFormat) => handleSave({ ...state, dateFormat })}
             options={[
@@ -157,17 +206,18 @@ export function LanguageRegionScreen({ onBack }: LanguageRegionScreenProps) {
           />
         </div>
 
+        {/* Time Format */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <p className="text-sm font-semibold text-[#20212B] dark:text-[#F8F7FC]">
-              Format d’heure
+              {tLang.timeFormatTitle}
             </p>
             <p className="text-xs text-[#4C5066] dark:text-[#DCE2EC]">
-              Cycle 24 heures ou 12 heures (AM/PM).
+              {tLang.timeFormatHint}
             </p>
           </div>
           <SettingsSegmented<TimeFormatOption>
-            ariaLabel="Format d'heure"
+            ariaLabel={tLang.timeFormatTitle}
             value={state.timeFormat}
             onChange={(timeFormat) => handleSave({ ...state, timeFormat })}
             options={[
@@ -177,20 +227,14 @@ export function LanguageRegionScreen({ onBack }: LanguageRegionScreenProps) {
           />
         </div>
 
-        <GlassCard variant="inset" className="p-4 flex items-center justify-between gap-3">
+        <GlassCard variant="inset" className="p-4 flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs font-semibold text-[#4C5066] dark:text-[#DCE2EC]">
-            Aperçu en direct
+            {tLang.livePreviewLabel}
           </span>
           <span className="text-sm font-semibold tabular-nums text-[#20212B] dark:text-[#F8F7FC]">
             {previewText}
           </span>
         </GlassCard>
-
-        {state.language === 'en' && (
-          <p className="text-xs text-[#4C5066] dark:text-[#DCE2EC]">
-            Note : certaines fiches pédagogiques détaillées de l’onglet Leçon et certains intitulés de formulaires restent rédigés en français en attente d’une traduction éditoriale complète.
-          </p>
-        )}
 
         <div className="flex justify-end">
           <GlassButton
@@ -199,7 +243,7 @@ export function LanguageRegionScreen({ onBack }: LanguageRegionScreenProps) {
             onClick={() => handleSave(state)}
             icon={<CheckCircle2 className="h-4 w-4" />}
           >
-            Enregistrer les préférences régionales
+            {tLang.saveCta}
           </GlassButton>
         </div>
       </GlassCard>

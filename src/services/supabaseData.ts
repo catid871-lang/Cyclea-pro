@@ -1,10 +1,12 @@
 import type { User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { resolveWebAuthRedirectUrl } from '../shared/supabaseConfig';
+import { normalizeAppLanguage } from '../design/i18n';
 import type {
   AccountProfileUpdateInput,
   AppPreferencesInput,
   ChangePasswordInput,
+  CycleHistoryEntryInput,
   CycleProfileInput,
   DailyLogInput,
   FinalSetupInput,
@@ -28,6 +30,7 @@ import {
   type PublicUserProfile,
 } from '../types/onboarding';
 import type {
+  CycleHistoryRecord,
   DailyLogEntry,
   LessonProgressEntry,
   MadovaMemoryItem,
@@ -57,6 +60,22 @@ export function translateSupabaseError(err: unknown, fallback: string): Supabase
   const code = raw.code || '';
 
   if (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('fetch failed') ||
+    msg.includes('enotfound') ||
+    msg.includes('etimedout') ||
+    msg.includes('err_network')
+  ) {
+    return new SupabaseServiceError(
+      'Connexion réseau indisponible. Vérifiez votre accès internet et réessayez.',
+      503,
+      'network_unavailable'
+    );
+  }
+  if (
     msg.includes('invalid login credentials') ||
     msg.includes('invalid_credentials') ||
     code === 'invalid_credentials'
@@ -65,7 +84,7 @@ export function translateSupabaseError(err: unknown, fallback: string): Supabase
   }
   if (msg.includes('email not confirmed') || code === 'email_not_confirmed') {
     return new SupabaseServiceError(
-      'Votre adresse e-mail n’est pas encore confirmée. Consultez votre boîte mail ou renvoyez le lien de confirmation.',
+      'Impossible d’ouvrir ce compte pour le moment. Contactez le support si le problème persiste.',
       403,
       'email_not_confirmed'
     );
@@ -73,13 +92,23 @@ export function translateSupabaseError(err: unknown, fallback: string): Supabase
   if (
     msg.includes('user already registered') ||
     msg.includes('already been registered') ||
-    code === 'user_already_exists'
+    msg.includes('email_exists') ||
+    code === 'user_already_exists' ||
+    code === 'email_exists'
   ) {
     return new SupabaseServiceError(
       'Un compte existe déjà avec cette adresse e-mail.',
       409,
       'user_already_exists'
     );
+  }
+  if (
+    msg.includes('invalid email') ||
+    msg.includes('unable to validate email address') ||
+    code === 'email_address_invalid' ||
+    code === 'validation_failed'
+  ) {
+    return new SupabaseServiceError('Veuillez saisir une adresse e-mail valide.', 400, code || 'invalid_email');
   }
   if (msg.includes('rate limit') || code === 'over_email_send_rate_limit' || raw.status === 429) {
     return new SupabaseServiceError(
@@ -95,7 +124,11 @@ export function translateSupabaseError(err: unknown, fallback: string): Supabase
       'same_password'
     );
   }
-  if (msg.includes('password should be at least') || msg.includes('weak_password')) {
+  if (
+    msg.includes('password should be at least') ||
+    msg.includes('weak_password') ||
+    code === 'weak_password'
+  ) {
     return new SupabaseServiceError(
       'Le mot de passe doit contenir au moins 8 caractères avec majuscule, minuscule et chiffre.',
       400,
@@ -140,10 +173,10 @@ async function resilientUpdateByUser(
   table: string,
   userId: string,
   patch: Record<string, unknown>,
-  preferredKeyOrder: string[] = ['id', 'user_id']
+  preferredKeyOrder: string[] = ['user_id', 'id']
 ): Promise<Record<string, unknown> | null> {
   const payload = { ...patch };
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 24; attempt += 1) {
     if (Object.keys(payload).length === 0) return null;
     for (const keyCol of preferredKeyOrder) {
       const { data, error } = await supabase
@@ -179,16 +212,31 @@ async function resilientUpsertByUser(
   row: Record<string, unknown>,
   preferredConflictCols: string[] = ['user_id', 'id']
 ): Promise<Record<string, unknown> | null> {
-  // First check if a row already exists under RLS
-  const existingRes = await supabase.from(table).select('*').limit(1).maybeSingle();
-  if (existingRes.data) {
-    const updated = await resilientUpdateByUser(table, userId, row, preferredConflictCols);
-    return updated || (existingRes.data as Record<string, unknown>);
+  // First check if a row already exists for this auth.uid() under RLS
+  for (const keyCol of preferredConflictCols) {
+    const existingRes = await supabase
+      .from(table)
+      .select('*')
+      .eq(keyCol, userId)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingRes.data) {
+      const updated = await resilientUpdateByUser(table, userId, row, preferredConflictCols);
+      return updated || (existingRes.data as Record<string, unknown>);
+    }
+    if (!existingRes.error) {
+      break;
+    }
+    const missingCol = extractMissingColumn(existingRes.error);
+    if (missingCol !== keyCol) {
+      break;
+    }
   }
 
   for (const conflictCol of preferredConflictCols) {
     const payload: Record<string, unknown> = { [conflictCol]: userId, ...row };
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    for (let attempt = 0; attempt < 24; attempt += 1) {
       const { data, error } = await supabase
         .from(table)
         .upsert(payload, { onConflict: conflictCol })
@@ -272,6 +320,68 @@ function mapCycleRow(row: Record<string, unknown> | null): CycleProfileInput | n
   };
 }
 
+const UI_TO_SUPABASE_MOOD: Record<DailyLogInput['mood'], string> = {
+  happy: 'very_good',
+  calm: 'good',
+  sensitive: 'neutral',
+  tired: 'low',
+  stressed: 'very_low',
+};
+
+const SUPABASE_TO_UI_MOOD: Record<string, DailyLogInput['mood']> = {
+  very_good: 'happy',
+  good: 'calm',
+  neutral: 'sensitive',
+  low: 'tired',
+  very_low: 'stressed',
+  happy: 'happy',
+  calm: 'calm',
+  sensitive: 'sensitive',
+  tired: 'tired',
+  stressed: 'stressed',
+};
+
+export function toSupabaseMood(mood: DailyLogInput['mood']): string {
+  return UI_TO_SUPABASE_MOOD[mood] || 'good';
+}
+
+export function fromSupabaseMood(raw: unknown): DailyLogInput['mood'] {
+  if (typeof raw !== 'string') return 'calm';
+  return SUPABASE_TO_UI_MOOD[raw] || 'calm';
+}
+
+export function normalizeFlowFromDb(raw: unknown): DailyLogInput['flow'] {
+  if (raw === 'light' || raw === 'medium' || raw === 'heavy' || raw === 'none') {
+    return raw;
+  }
+  if (raw === 'spotting') return 'light';
+  return 'none';
+}
+
+export function normalizeEnergyLevel(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (Number.isInteger(num) && num >= 1 && num <= 5) {
+    return num;
+  }
+  return null;
+}
+
+export function mapSupabaseDailyLogRow(r: Record<string, unknown>): DailyLogEntry {
+  return {
+    date: String(r.log_date || ''),
+    flow: normalizeFlowFromDb(r.flow_intensity),
+    symptoms: Array.isArray(r.symptoms) ? (r.symptoms as DailyLogInput['symptoms']) : [],
+    mood: fromSupabaseMood(r.mood),
+    energy: normalizeEnergyLevel(r.energy_level),
+    sleepQuality: 3,
+    sleepHours: 7.5,
+    painLevel: typeof r.pain_level === 'number' ? r.pain_level : 0,
+    notes: String(r.notes ?? ''),
+    updatedAt: String(r.updated_at || r.created_at || new Date().toISOString()),
+  };
+}
+
 export async function getAuthenticatedSupabaseUser(): Promise<User | null> {
   const { data } = await supabase.auth.getUser();
   return data.user ?? null;
@@ -281,11 +391,11 @@ export async function fetchSupabaseUserProfile(authUser: User): Promise<PublicUs
   const meta = (authUser.user_metadata || {}) as Record<string, unknown>;
 
   const [profileRes, cycleRes, notifRes, privacyRes, madovaRes] = await Promise.allSettled([
-    supabase.from('profiles').select('*').limit(1).maybeSingle(),
-    supabase.from('cycle_profiles').select('*').limit(1).maybeSingle(),
-    supabase.from('notification_settings').select('*').limit(1).maybeSingle(),
-    supabase.from('privacy_consents').select('*').limit(1).maybeSingle(),
-    supabase.from('madova_preferences').select('*').limit(1).maybeSingle(),
+    supabase.from('profiles').select('*').eq('user_id', authUser.id).limit(1).maybeSingle(),
+    supabase.from('cycle_profiles').select('*').eq('user_id', authUser.id).limit(1).maybeSingle(),
+    supabase.from('notification_settings').select('*').eq('user_id', authUser.id).limit(1).maybeSingle(),
+    supabase.from('privacy_consents').select('*').eq('user_id', authUser.id).limit(1).maybeSingle(),
+    supabase.from('madova_preferences').select('*').eq('user_id', authUser.id).limit(1).maybeSingle(),
   ]);
 
   let profileRow: Record<string, unknown> | null =
@@ -315,7 +425,7 @@ export async function fetchSupabaseUserProfile(authUser: User): Promise<PublicUs
         last_name: derivedLastName,
         full_name: derivedFullName || derivedFirstName,
       },
-      ['id', 'user_id']
+      ['user_id', 'id']
     );
   } else {
     const currentFirst = readMetaString(profileRow, [
@@ -332,7 +442,7 @@ export async function fetchSupabaseUserProfile(authUser: User): Promise<PublicUs
           first_name: derivedFirstName,
           ...(derivedLastName ? { last_name: derivedLastName } : {}),
         },
-        ['id', 'user_id']
+        ['user_id', 'id']
       );
       profileRow = { ...profileRow, first_name: derivedFirstName };
     }
@@ -373,9 +483,10 @@ export async function fetchSupabaseUserProfile(authUser: User): Promise<PublicUs
 
   const langRaw =
     (profileRow?.language as string | undefined) ||
+    (profileRow?.locale as string | undefined) ||
     (meta.language as string | undefined) ||
     'fr';
-  const language: 'fr' | 'en' = langRaw === 'en' ? 'en' : 'fr';
+  const language = normalizeAppLanguage(langRaw);
 
   const cycleProfile = mapCycleRow(cycleRow);
 
@@ -517,22 +628,23 @@ export async function fetchSupabaseUserProfile(authUser: User): Promise<PublicUs
 
 export const supabaseAuthService = {
   async signUpWithEmail(input: RegisterInput): Promise<{
-    requiresEmailConfirmation: boolean;
     email: string;
-    token: string | null;
-    user: PublicUserProfile | null;
+    token: string;
+    user: PublicUserProfile;
   }> {
     const nowIso = new Date().toISOString();
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanFirstName = input.firstName.trim();
+
     const { data, error } = await supabase.auth.signUp({
-      email: input.email.trim().toLowerCase(),
+      email: cleanEmail,
       password: input.password,
       options: {
-        emailRedirectTo: resolveWebAuthRedirectUrl(),
         data: {
-          first_name: input.firstName.trim(),
-          full_name: input.firstName.trim(),
+          first_name: cleanFirstName,
+          full_name: cleanFirstName,
           accepted_privacy_at: nowIso,
-          onboarding_completed: false,
+          onboarding_completed: true,
           language: 'fr',
         },
       },
@@ -543,10 +655,14 @@ export const supabaseAuthService = {
     }
 
     if (!data.user) {
-      throw new SupabaseServiceError('Création du compte impossible.', 400);
+      throw new SupabaseServiceError(
+        'La création du compte n’a pas abouti. Aucune session n’a été créée.',
+        400,
+        'signup_failed'
+      );
     }
 
-    // Supabase returns identities = [] for already-registered unconfirmed/existing emails in some settings
+    // Supabase returns identities = [] for already-registered accounts in anti-enumeration modes
     if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
       throw new SupabaseServiceError(
         'Un compte existe déjà avec cette adresse e-mail.',
@@ -555,50 +671,104 @@ export const supabaseAuthService = {
       );
     }
 
-    if (!data.session) {
-      return {
-        requiresEmailConfirmation: true,
-        email: data.user.email || input.email,
-        token: null,
-        user: null,
-      };
+    if (!data.session?.access_token) {
+      throw new SupabaseServiceError(
+        'Impossible d’ouvrir automatiquement votre session après la création du compte. Veuillez réessayer.',
+        400,
+        'signup_session_missing'
+      );
     }
 
-    // Session active immediately (if email autoconfirm enabled): enrich trigger-created profile
-    await resilientUpdateByUser(
-      'profiles',
-      data.user.id,
-      {
-        first_name: input.firstName.trim(),
-        email: data.user.email || input.email,
-        accepted_privacy_at: nowIso,
-      },
-      ['id', 'user_id']
-    ).catch(() => null);
+    // Initialize or enrich public.profiles and associated user tables under auth.uid() RLS
+    await Promise.allSettled([
+      resilientUpsertByUser(
+        'profiles',
+        data.user.id,
+        {
+          display_name: cleanFirstName,
+          locale: 'fr',
+          first_name: cleanFirstName,
+          full_name: cleanFirstName,
+          email: data.user.email || cleanEmail,
+          accepted_privacy_at: nowIso,
+          onboarding_completed: true,
+          language: 'fr',
+          final_setup: DEFAULT_FINAL_SETUP,
+          appearance_settings: DEFAULT_APPEARANCE_SETTINGS,
+          locale_settings: DEFAULT_LOCALE_SETTINGS,
+          updated_at: nowIso,
+        },
+        ['user_id', 'id']
+      ),
+      resilientUpsertByUser(
+        'privacy_consents',
+        data.user.id,
+        {
+          local_draft_sync_enabled: DEFAULT_PRIVACY_CONSENTS.localDraftSyncEnabled,
+          product_improvement_opt_in: DEFAULT_PRIVACY_CONSENTS.productImprovementOptIn,
+          health_data_consent_confirmed: true,
+          updated_at: nowIso,
+        },
+        ['user_id', 'id']
+      ),
+      resilientUpsertByUser(
+        'notification_settings',
+        data.user.id,
+        {
+          notifications_enabled: DEFAULT_NOTIFICATION_SETTINGS.notificationsEnabled,
+          notification_permission: DEFAULT_NOTIFICATION_SETTINGS.notificationPermission,
+          reminder_time: DEFAULT_NOTIFICATION_SETTINGS.reminderTime,
+          period_reminder: DEFAULT_NOTIFICATION_SETTINGS.periodReminder,
+          period_reminder_days_before: DEFAULT_NOTIFICATION_SETTINGS.periodReminderDaysBefore,
+          daily_tracking_reminder: DEFAULT_NOTIFICATION_SETTINGS.dailyTrackingReminder,
+          madova_reminder: DEFAULT_NOTIFICATION_SETTINGS.madovaReminder,
+          lesson_reminder: DEFAULT_NOTIFICATION_SETTINGS.lessonReminder,
+          updated_at: nowIso,
+        },
+        ['user_id', 'id']
+      ),
+      resilientUpsertByUser(
+        'madova_preferences',
+        data.user.id,
+        {
+          share_cycle_profile: DEFAULT_MADOVA_PREFERENCES.shareCycleProfile,
+          share_daily_logs: DEFAULT_MADOVA_PREFERENCES.shareDailyLogs,
+          share_personal_notes: DEFAULT_MADOVA_PREFERENCES.sharePersonalNotes,
+          save_history: DEFAULT_MADOVA_PREFERENCES.saveHistory,
+          memory_enabled: DEFAULT_MADOVA_PREFERENCES.memoryEnabled,
+          response_style: DEFAULT_MADOVA_PREFERENCES.responseStyle,
+          preferred_tone: DEFAULT_MADOVA_PREFERENCES.preferredTone,
+          custom_focus: DEFAULT_MADOVA_PREFERENCES.customFocus,
+          updated_at: nowIso,
+        },
+        ['user_id', 'id']
+      ),
+      resilientUpsertByUser(
+        'cycle_profiles',
+        data.user.id,
+        {
+          goal: DEFAULT_CYCLE_PROFILE.goal,
+          defer_last_period_date: true,
+          last_period_date: null,
+          defer_cycle_length: true,
+          cycle_length_days: null,
+          defer_period_length: true,
+          period_length_days: null,
+          regularity: 'unknown',
+          deferred_all: true,
+          tracking_preferences: DEFAULT_CYCLE_TRACKING_PREFERENCES,
+          updated_at: nowIso,
+        },
+        ['user_id', 'id']
+      ),
+    ]);
 
     const profile = await fetchSupabaseUserProfile(data.user);
     return {
-      requiresEmailConfirmation: false,
       email: profile.email,
       token: data.session.access_token,
       user: profile,
     };
-  },
-
-  async resendConfirmationEmail(email: string): Promise<void> {
-    const { error } = await supabase.auth.resend({
-      type: 'signup',
-      email: email.trim().toLowerCase(),
-      options: {
-        emailRedirectTo: resolveWebAuthRedirectUrl(),
-      },
-    });
-    if (error) {
-      throw translateSupabaseError(
-        error,
-        'Impossible de renvoyer l’e-mail de confirmation pour le moment.'
-      );
-    }
   },
 
   async loginWithEmail(input: LoginInput): Promise<{
@@ -711,7 +881,7 @@ export const supabaseDataService = {
           final_setup: data,
           updated_at: new Date().toISOString(),
         },
-        ['id', 'user_id']
+        ['user_id', 'id']
       ),
       resilientUpsertByUser(
         'notification_settings',
@@ -772,6 +942,7 @@ export const supabaseDataService = {
       'profiles',
       authUser.id,
       {
+        display_name: data.firstName.trim(),
         first_name: data.firstName.trim(),
         last_name: data.lastName?.trim() || '',
         full_name: [data.firstName.trim(), data.lastName?.trim()].filter(Boolean).join(' '),
@@ -781,7 +952,7 @@ export const supabaseDataService = {
         email: nextEmail,
         updated_at: new Date().toISOString(),
       },
-      ['id', 'user_id']
+      ['user_id', 'id']
     );
 
     const refreshedAuth = (await getAuthenticatedSupabaseUser()) || authUser;
@@ -867,13 +1038,14 @@ export const supabaseDataService = {
         'profiles',
         authUser.id,
         {
+          locale: data.localeSettings?.language ?? data.language,
           language: data.localeSettings?.language ?? data.language,
           appearance_settings: data.appearanceSettings,
           locale_settings: data.localeSettings,
           final_setup: finalSetupPatch,
           updated_at: new Date().toISOString(),
         },
-        ['id', 'user_id']
+        ['user_id', 'id']
       ),
       data.notificationSettings
         ? resilientUpsertByUser(
@@ -925,78 +1097,67 @@ export const supabaseDataService = {
 
     const { data, error } = await supabase
       .from('daily_logs')
-      .select('*')
+      .select(
+        'id, user_id, log_date, symptoms, mood, energy_level, pain_level, flow_intensity, notes, created_at, updated_at'
+      )
       .eq('user_id', authUser.id)
       .order('log_date', { ascending: false });
 
-    const rows = error
-      ? (
-          await supabase
-            .from('daily_logs')
-            .select('*')
-            .eq('user_id', authUser.id)
-        ).data
-      : data;
+    if (error) {
+      throw translateSupabaseError(error, 'Impossible de charger votre journal quotidien.');
+    }
 
-    return ((rows || []) as Record<string, unknown>[]).map((r) => ({
-      date: String(r.log_date || r.date || ''),
-      flow: (r.flow as DailyLogInput['flow']) || 'none',
-      symptoms: Array.isArray(r.symptoms) ? (r.symptoms as DailyLogInput['symptoms']) : [],
-      mood: (r.mood as DailyLogInput['mood']) || 'calm',
-      energy: Number(r.energy ?? 3),
-      sleepQuality: Number(r.sleep_quality ?? r.sleepQuality ?? 3),
-      sleepHours: Number(r.sleep_hours ?? r.sleepHours ?? 7.5),
-      painLevel: Number(r.pain_level ?? r.painLevel ?? 0),
-      notes: String(r.notes ?? ''),
-      updatedAt: String(r.updated_at || r.created_at || new Date().toISOString()),
-    }));
+    return ((data || []) as Record<string, unknown>[]).map((r) => mapSupabaseDailyLogRow(r));
   },
 
   async upsertDailyLog(input: DailyLogInput): Promise<DailyLogEntry> {
     const authUser = await getAuthenticatedSupabaseUser();
     if (!authUser) throw new SupabaseServiceError('Session expirée.', 401);
+
+    let normalizedEnergy: number | null = null;
+    if (input.energy !== null && input.energy !== undefined) {
+      if (!Number.isInteger(input.energy) || input.energy < 1 || input.energy > 5) {
+        throw new SupabaseServiceError(
+          'Le niveau d’énergie doit être un entier compris entre 1 et 5.',
+          400,
+          'invalid_energy_level'
+        );
+      }
+      normalizedEnergy = input.energy;
+    }
+
     const nowIso = new Date().toISOString();
-
-    const { error } = await supabase.from('daily_logs').upsert(
-      {
-        user_id: authUser.id,
-        log_date: input.date,
-        flow: input.flow,
-        symptoms: input.symptoms,
-        mood: input.mood,
-        energy: input.energy,
-        sleep_quality: input.sleepQuality,
-        sleep_hours: input.sleepHours,
-        pain_level: input.painLevel,
-        notes: input.notes,
-        updated_at: nowIso,
-      },
-      { onConflict: 'user_id,log_date' }
-    );
-
-    if (error && extractMissingColumn(error) === 'log_date') {
-      const alt = await supabase.from('daily_logs').upsert(
+    const { data, error } = await supabase
+      .from('daily_logs')
+      .upsert(
         {
           user_id: authUser.id,
-          date: input.date,
-          flow: input.flow,
+          log_date: input.date,
+          flow_intensity: input.flow,
           symptoms: input.symptoms,
-          mood: input.mood,
-          energy: input.energy,
-          sleep_quality: input.sleepQuality,
-          sleep_hours: input.sleepHours,
+          mood: toSupabaseMood(input.mood),
+          energy_level: normalizedEnergy,
           pain_level: input.painLevel,
-          notes: input.notes,
+          notes: input.notes.trim() ? input.notes : null,
           updated_at: nowIso,
         },
-        { onConflict: 'user_id,date' }
-      );
-      if (alt.error) throw translateSupabaseError(alt.error, 'Enregistrement impossible.');
-    } else if (error) {
+        { onConflict: 'user_id,log_date' }
+      )
+      .select(
+        'id, user_id, log_date, symptoms, mood, energy_level, pain_level, flow_intensity, notes, created_at, updated_at'
+      )
+      .single();
+
+    if (error) {
       throw translateSupabaseError(error, 'Impossible d’enregistrer cette journée.');
     }
 
-    return { ...input, updatedAt: nowIso };
+    const saved = mapSupabaseDailyLogRow(data as Record<string, unknown>);
+    return {
+      ...saved,
+      sleepQuality: input.sleepQuality,
+      sleepHours: input.sleepHours,
+    };
   },
 
   async deleteDailyLog(date: string): Promise<void> {
@@ -1007,9 +1168,7 @@ export const supabaseDataService = {
       .delete()
       .eq('user_id', authUser.id)
       .eq('log_date', date);
-    if (error && extractMissingColumn(error) === 'log_date') {
-      await supabase.from('daily_logs').delete().eq('user_id', authUser.id).eq('date', date);
-    } else if (error) {
+    if (error) {
       throw translateSupabaseError(error, 'Suppression impossible.');
     }
   },
@@ -1019,6 +1178,116 @@ export const supabaseDataService = {
     if (!authUser) throw new SupabaseServiceError('Session expirée.', 401);
     const { error } = await supabase.from('daily_logs').delete().eq('user_id', authUser.id);
     if (error) throw translateSupabaseError(error, 'Suppression du journal impossible.');
+  },
+
+  async getCycleHistory(): Promise<CycleHistoryRecord[]> {
+    const authUser = await getAuthenticatedSupabaseUser();
+    if (!authUser) throw new SupabaseServiceError('Session expirée.', 401);
+
+    const { data, error } = await supabase
+      .from('cycle_history')
+      .select('*')
+      .eq('user_id', authUser.id);
+
+    if (error || !Array.isArray(data)) return [];
+
+    return (data as Record<string, unknown>[])
+      .map((r) => {
+        const startDate = String(
+          r.start_date || r.period_start_date || r.cycle_start_date || ''
+        );
+        const endDateRaw = r.end_date || r.period_end_date || null;
+        const endDate = typeof endDateRaw === 'string' && endDateRaw ? endDateRaw : null;
+        const periodLenRaw = r.period_length_days ?? r.bleeding_days ?? r.period_duration;
+        const cycleLenRaw = r.cycle_length_days ?? r.cycle_duration;
+
+        return {
+          id: String(r.id || `hist-${startDate}`),
+          startDate,
+          endDate,
+          periodLengthDays: typeof periodLenRaw === 'number' ? periodLenRaw : null,
+          cycleLengthDays: typeof cycleLenRaw === 'number' ? cycleLenRaw : null,
+          source: 'cycle_history' as const,
+          notes: typeof r.notes === 'string' ? r.notes : undefined,
+        };
+      })
+      .filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item.startDate))
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  },
+
+  async addCycleHistoryEntry(input: CycleHistoryEntryInput): Promise<CycleHistoryRecord> {
+    const authUser = await getAuthenticatedSupabaseUser();
+    if (!authUser) throw new SupabaseServiceError('Session expirée.', 401);
+
+    const endDate = input.endDate && input.endDate.trim() ? input.endDate.trim() : null;
+    let periodLengthDays = input.periodLengthDays ?? null;
+    if (!periodLengthDays && endDate) {
+      const a = new Date(`${input.startDate}T00:00:00`);
+      const b = new Date(`${endDate}T00:00:00`);
+      const span = Math.round((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+      if (span >= 1 && span <= 14) periodLengthDays = span;
+    }
+
+    const basePayload: Record<string, unknown> = {
+      user_id: authUser.id,
+      start_date: input.startDate,
+      end_date: endDate,
+      period_length_days: periodLengthDays,
+    };
+
+    const payload = { ...basePayload };
+    let inserted: Record<string, unknown> | null = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const { data, error } = await supabase
+        .from('cycle_history')
+        .insert(payload)
+        .select('*')
+        .maybeSingle();
+
+      if (!error) {
+        inserted = (data as Record<string, unknown> | null) || payload;
+        break;
+      }
+
+      const missingCol = extractMissingColumn(error);
+      if (missingCol === 'start_date') {
+        delete payload.start_date;
+        payload.period_start_date = input.startDate;
+        continue;
+      }
+      if (missingCol === 'end_date') {
+        delete payload.end_date;
+        continue;
+      }
+      if (missingCol && missingCol in payload) {
+        delete payload[missingCol];
+        continue;
+      }
+      throw translateSupabaseError(error, 'Impossible d’enregistrer cette période.');
+    }
+
+    const row = inserted || payload;
+    return {
+      id: String(row.id || `hist-${input.startDate}-${Date.now()}`),
+      startDate: input.startDate,
+      endDate,
+      periodLengthDays,
+      cycleLengthDays: null,
+      source: 'cycle_history',
+    };
+  },
+
+  async deleteCycleHistoryEntry(id: string): Promise<void> {
+    const authUser = await getAuthenticatedSupabaseUser();
+    if (!authUser) throw new SupabaseServiceError('Session expirée.', 401);
+    const { error } = await supabase
+      .from('cycle_history')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', authUser.id);
+    if (error) {
+      throw translateSupabaseError(error, 'Impossible de supprimer cette période.');
+    }
   },
 
   async getLessonProgress(): Promise<Record<string, LessonProgressEntry>> {

@@ -15,7 +15,7 @@ export const SYMPTOM_OPTIONS = [
   'nausea',
   'cravings',
 ] as const;
-export const APP_LANGUAGES = ['fr', 'en'] as const;
+export const APP_LANGUAGES = ['fr', 'ln', 'en', 'sw', 'kg', 'lua'] as const;
 export const SUPPORT_CATEGORIES = ['cycle', 'privacy', 'account', 'bug'] as const;
 
 export const registerSchema = z
@@ -166,12 +166,33 @@ export const dailyLogSchema = z.object({
   flow: z.enum(DAILY_FLOW_LEVELS),
   symptoms: z.array(z.enum(SYMPTOM_OPTIONS)).max(8),
   mood: z.enum(MOOD_OPTIONS),
-  energy: z.number().int().min(1).max(5),
+  energy: z.number().int().min(1).max(5).nullable(),
   sleepQuality: z.number().int().min(1).max(5),
   sleepHours: z.number().min(0).max(16),
   painLevel: z.number().int().min(0).max(5),
   notes: z.string().trim().max(500, 'Les notes ne peuvent pas dépasser 500 caractères.'),
 });
+
+export const cycleHistoryEntrySchema = z
+  .object({
+    startDate: z.string().regex(isoDateRegex, 'Choisissez une date de début valide.'),
+    endDate: z
+      .string()
+      .regex(isoDateRegex, 'Choisissez une date de fin valide.')
+      .optional()
+      .or(z.literal('')),
+    periodLengthDays: z.number().int().min(1).max(14).optional(),
+  })
+  .refine(
+    (d) => {
+      if (!d.endDate) return true;
+      return d.endDate >= d.startDate;
+    },
+    {
+      path: ['endDate'],
+      message: 'La date de fin doit être le même jour ou après la date de début.',
+    }
+  );
 
 export const madovaPreferencesSchema = z.object({
   shareCycleProfile: z.boolean(),
@@ -463,6 +484,7 @@ export type CycleTrackingPreferencesInput = z.infer<typeof cycleTrackingPreferen
 export type CycleProfileInput = z.infer<typeof cycleProfileSchema>;
 export type FinalSetupInput = z.infer<typeof finalSetupSchema>;
 export type DailyLogInput = z.infer<typeof dailyLogSchema>;
+export type CycleHistoryEntryInput = z.infer<typeof cycleHistoryEntrySchema>;
 export type MadovaPreferencesInput = z.infer<typeof madovaPreferencesSchema>;
 export type MadovaChatInput = z.infer<typeof madovaChatSchema>;
 export type MadovaThreadUpdateInput = z.infer<typeof madovaThreadUpdateSchema>;

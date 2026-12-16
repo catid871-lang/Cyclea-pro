@@ -3,6 +3,7 @@ import { CheckCircle2, Trash2 } from 'lucide-react';
 import type { MadovaPreferencesInput, MadovaTone } from '../../../shared/validation';
 import { ApiError, cycleaApi } from '../../../services/api';
 import { useOnboarding } from '../../../context/OnboardingContext';
+import { getIntlLocale } from '../../../utils/cycleMath';
 import { DEFAULT_MADOVA_PREFERENCES } from '../../../types/onboarding';
 import type { MadovaThread } from '../../../types/app';
 import { GlassButton } from '../../../components/ui/GlassButton';
@@ -297,7 +298,7 @@ export function MadovaSettingsScreen({ onBack }: MadovaSettingsScreenProps) {
                     <p className="text-xs text-[#4C5066] dark:text-[#DCE2EC] tabular-nums">
                       {t.messages.length} message{t.messages.length > 1 ? 's' : ''} ·{' '}
                       {new Date(t.updatedAt).toLocaleDateString(
-                        language === 'en' ? 'en-US' : 'fr-FR'
+                        getIntlLocale(language)
                       )}
                     </p>
                   </div>

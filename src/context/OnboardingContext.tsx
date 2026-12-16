@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { CYCLEA_STORAGE_KEYS } from '../design/tokens';
+import { normalizeAppLanguage } from '../design/i18n';
 import {
   cleanAuthCallbackUrl,
   inspectAuthCallbackUrl,
@@ -37,7 +38,6 @@ import type {
 import { useTheme } from './ThemeContext';
 
 export interface RegisterOutcome {
-  requiresEmailConfirmation: boolean;
   email: string;
 }
 
@@ -48,6 +48,7 @@ interface OnboardingContextValue {
   authToken: string | null;
   authLoading: boolean;
   authError: string;
+  welcomeBanner: string | null;
   passwordRecoveryActive: boolean;
   draft: OnboardingDraft;
   hasSavedProgress: boolean;
@@ -57,8 +58,12 @@ interface OnboardingContextValue {
   localeSettings: LocaleSettingsInput;
   clearAuthError: () => void;
   setAuthError: (msg: string) => void;
+  dismissWelcomeBanner: () => void;
   clearPasswordRecovery: () => void;
   setActiveTab: (tab: MainTabId) => void;
+  requestedSettingsSection: string | null;
+  openSettingsSection: (section: string) => void;
+  clearRequestedSettingsSection: () => void;
   setLanguage: (lang: AppLanguage) => void;
   setLocaleSettings: (locale: LocaleSettingsInput) => void;
   enterMainApp: (tab?: MainTabId) => void;
@@ -67,7 +72,6 @@ interface OnboardingContextValue {
   goBack: () => void;
   updateDraft: (patch: Partial<OnboardingDraft>) => void;
   registerUser: (data: RegisterInput) => Promise<RegisterOutcome>;
-  resendConfirmationEmail: (email: string) => Promise<void>;
   loginUser: (data: LoginInput) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   logoutUser: () => Promise<void>;
@@ -84,7 +88,7 @@ const OnboardingContext = createContext<OnboardingContextValue | null>(null);
 function readInitialLanguage(): AppLanguage {
   try {
     const raw = localStorage.getItem(CYCLEA_STORAGE_KEYS.language);
-    if (raw === 'en' || raw === 'fr') return raw;
+    if (raw) return normalizeAppLanguage(raw);
   } catch {
     // Ignore
   }
@@ -98,7 +102,7 @@ function readInitialLocale(): LocaleSettingsInput {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocaleSettingsInput>;
       return {
-        language: parsed.language === 'en' || parsed.language === 'fr' ? parsed.language : lang,
+        language: parsed.language ? normalizeAppLanguage(parsed.language) : lang,
         dateFormat:
           parsed.dateFormat === 'yyyy-mm-dd' || parsed.dateFormat === 'long'
             ? parsed.dateFormat
@@ -160,21 +164,35 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string>('');
+  const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
   const [passwordRecoveryActive, setPasswordRecoveryActive] = useState<boolean>(false);
   const [draft, setDraft] = useState<OnboardingDraft>(initial.draft);
   const [hasSavedProgress, setHasSavedProgress] = useState<boolean>(initial.hasSaved);
   const [inMainApp, setInMainApp] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<MainTabId>('ce_mois');
+  const [requestedSettingsSection, setRequestedSettingsSection] = useState<string | null>(null);
   const [localeSettings, setLocaleSettingsState] = useState<LocaleSettingsInput>(readInitialLocale);
   const language = localeSettings.language;
+
+  const openSettingsSection = useCallback((sectionId: string) => {
+    setRequestedSettingsSection(sectionId);
+    setActiveTab('parametres');
+    setInMainApp(true);
+  }, []);
+
+  const clearRequestedSettingsSection = useCallback(() => {
+    setRequestedSettingsSection(null);
+  }, []);
 
   const screenRef = useRef<OnboardingScreenId>(screen);
   screenRef.current = screen;
   const inMainAppRef = useRef<boolean>(inMainApp);
   inMainAppRef.current = inMainApp;
   const recoveryUrlRef = useRef<boolean>(false);
+  const signupInFlightRef = useRef<boolean>(false);
 
   const clearAuthError = useCallback(() => setAuthError(''), []);
+  const dismissWelcomeBanner = useCallback(() => setWelcomeBanner(null), []);
   const clearPasswordRecovery = useCallback(() => setPasswordRecoveryActive(false), []);
 
   const setLanguage = useCallback((nextLang: AppLanguage) => {
@@ -258,7 +276,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     async (
       accessToken: string,
       profile: PublicUserProfile,
-      options: { isRecovery?: boolean; forceNavigate?: boolean } = {}
+      options: { isRecovery?: boolean; forceNavigate?: boolean; forceMainApp?: boolean } = {}
     ) => {
       setAuthToken(accessToken);
       setUser(profile);
@@ -282,8 +300,8 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
         curScreen === 'signup' ||
         curScreen === 'login';
 
-      if (options.forceNavigate || isAuthEntryScreen) {
-        if (profile.onboardingCompleted) {
+      if (options.forceMainApp || options.forceNavigate || isAuthEntryScreen) {
+        if (options.forceMainApp || profile.onboardingCompleted) {
           setActiveTab('ce_mois');
           setInMainApp(true);
           setScreen('completed');
@@ -359,6 +377,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
         setUser(null);
         setHistory([]);
         setInMainApp(false);
+        setWelcomeBanner(null);
         setPasswordRecoveryActive(false);
         setActiveTab('ce_mois');
         setScreen('welcome');
@@ -393,6 +412,9 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
         session?.user
       ) {
         setAuthToken(session.access_token);
+        if (event === 'SIGNED_IN' && signupInFlightRef.current) {
+          return;
+        }
         fetchSupabaseUserProfile(session.user)
           .then((profile) => {
             if (!mounted) return;
@@ -462,36 +484,42 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const registerUser = useCallback(
     async (data: RegisterInput): Promise<RegisterOutcome> => {
       setAuthError('');
-      const res = await cycleaApi.register(data);
-      updateDraft({
-        firstName: data.firstName.trim(),
-        email: data.email.trim().toLowerCase(),
-      });
-      setHasSavedProgress(true);
+      signupInFlightRef.current = true;
+      try {
+        const res = await cycleaApi.register(data);
+        if (!res.token || !res.user) {
+          throw new Error(
+            'La session du compte n’a pas pu être ouverte automatiquement.'
+          );
+        }
 
-      if (res.requiresEmailConfirmation || !res.token || !res.user) {
+        updateDraft({
+          firstName: res.user.firstName || data.firstName.trim(),
+          email: res.user.email || data.email.trim().toLowerCase(),
+          currentScreen: 'completed',
+        });
+        setHasSavedProgress(true);
+        setWelcomeBanner('Votre compte est prêt. Bienvenue sur Cyclea.');
+
+        await hydrateAuthenticatedSession(res.token, res.user, {
+          forceNavigate: true,
+          forceMainApp: true,
+        });
+
         return {
-          requiresEmailConfirmation: true,
-          email: res.email,
+          email: res.user.email,
         };
+      } finally {
+        signupInFlightRef.current = false;
       }
-
-      await hydrateAuthenticatedSession(res.token, res.user, { forceNavigate: true });
-      return {
-        requiresEmailConfirmation: false,
-        email: res.user.email,
-      };
     },
     [hydrateAuthenticatedSession, updateDraft]
   );
 
-  const resendConfirmationEmail = useCallback(async (email: string) => {
-    await cycleaApi.resendConfirmation(email);
-  }, []);
-
   const loginUser = useCallback(
     async (data: LoginInput) => {
       setAuthError('');
+      setWelcomeBanner(null);
       const res = await cycleaApi.login(data);
       await hydrateAuthenticatedSession(res.token, res.user, { forceNavigate: true });
     },
@@ -500,6 +528,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
 
   const loginWithGoogle = useCallback(async () => {
     setAuthError('');
+    setWelcomeBanner(null);
     try {
       await startGoogleOAuthWeb();
     } catch (err) {
@@ -512,6 +541,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setHistory([]);
     setInMainApp(false);
+    setWelcomeBanner(null);
     setPasswordRecoveryActive(false);
     setActiveTab('ce_mois');
     try {
@@ -543,6 +573,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setHistory([]);
     setInMainApp(false);
+    setWelcomeBanner(null);
     setPasswordRecoveryActive(false);
     setActiveTab('ce_mois');
     setScreen('welcome');
@@ -619,6 +650,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       authToken,
       authLoading,
       authError,
+      welcomeBanner,
       passwordRecoveryActive,
       draft,
       hasSavedProgress,
@@ -628,8 +660,12 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       localeSettings,
       clearAuthError,
       setAuthError,
+      dismissWelcomeBanner,
       clearPasswordRecovery,
       setActiveTab,
+      requestedSettingsSection,
+      openSettingsSection,
+      clearRequestedSettingsSection,
       setLanguage,
       setLocaleSettings,
       enterMainApp,
@@ -638,7 +674,6 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       goBack,
       updateDraft,
       registerUser,
-      resendConfirmationEmail,
       loginUser,
       loginWithGoogle,
       logoutUser,
@@ -657,7 +692,9 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       clearAuthError,
       clearLocalDraft,
       clearPasswordRecovery,
+      clearRequestedSettingsSection,
       completeSetup,
+      dismissWelcomeBanner,
       draft,
       enterMainApp,
       exitToOnboardingScreen,
@@ -672,9 +709,10 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       loginUser,
       loginWithGoogle,
       logoutUser,
+      openSettingsSection,
       passwordRecoveryActive,
       registerUser,
-      resendConfirmationEmail,
+      requestedSettingsSection,
       resetAllLocalSession,
       saveCycleProfile,
       screen,
@@ -683,6 +721,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       syncUserSession,
       updateDraft,
       user,
+      welcomeBanner,
     ]
   );
 
