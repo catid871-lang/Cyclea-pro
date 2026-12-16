@@ -56,4 +56,8 @@ export const CYCLEA_STORAGE_KEYS = {
   themeMode: 'cyclea_theme_mode',
   onboardingDraft: 'cyclea_onboarding_draft_v1',
   localPrivacyLock: 'cyclea_local_privacy_v1',
+  language: 'cyclea_language_v1',
+  appearance: 'cyclea_appearance_v1',
+  locale: 'cyclea_locale_v1',
+  notifications: 'cyclea_notifications_v1',
 } as const;

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
 import { AlertCircle, ArrowRight, CheckCircle2, KeyRound, Lock, Mail } from 'lucide-react';
 import {
   forgotPasswordSchema,
@@ -18,12 +19,39 @@ import { GlassInput } from '../components/ui/GlassInput';
 import { IconBadge } from '../components/ui/IconBadge';
 import { OnboardingShell } from '../components/ui/OnboardingShell';
 
+const recoverySessionSchema = z
+  .object({
+    newPassword: z
+      .string()
+      .min(8, 'Le nouveau mot de passe doit contenir au moins 8 caractères.')
+      .max(72)
+      .regex(/[A-Z]/, 'Incluez au moins une lettre majuscule.')
+      .regex(/[a-z]/, 'Incluez au moins une lettre minuscule.')
+      .regex(/[0-9]/, 'Incluez au moins un chiffre.'),
+    confirmNewPassword: z.string(),
+  })
+  .refine((d) => d.newPassword === d.confirmNewPassword, {
+    path: ['confirmNewPassword'],
+    message: 'Les mots de passe ne correspondent pas.',
+  });
+
+type RecoverySessionInput = z.infer<typeof recoverySessionSchema>;
+
 export function ForgotPasswordScreen() {
-  const { draft, goTo } = useOnboarding();
-  const [phase, setPhase] = useState<'request' | 'reset' | 'done'>('request');
+  const { draft, passwordRecoveryActive, clearPasswordRecovery, goTo } = useOnboarding();
+  const [phase, setPhase] = useState<'request' | 'reset' | 'session_update' | 'done'>(
+    passwordRecoveryActive ? 'session_update' : 'request'
+  );
   const [targetEmail, setTargetEmail] = useState(draft.email || '');
   const [infoMessage, setInfoMessage] = useState('');
   const [serverError, setServerError] = useState('');
+
+  useEffect(() => {
+    if (passwordRecoveryActive) {
+      setPhase('session_update');
+      setServerError('');
+    }
+  }, [passwordRecoveryActive]);
 
   const requestForm = useForm<ForgotPasswordInput>({
     resolver: zodResolver(forgotPasswordSchema),
@@ -35,6 +63,14 @@ export function ForgotPasswordScreen() {
     defaultValues: {
       email: targetEmail,
       code: '',
+      newPassword: '',
+      confirmNewPassword: '',
+    },
+  });
+
+  const sessionUpdateForm = useForm<RecoverySessionInput>({
+    resolver: zodResolver(recoverySessionSchema),
+    defaultValues: {
       newPassword: '',
       confirmNewPassword: '',
     },
@@ -72,6 +108,22 @@ export function ForgotPasswordScreen() {
     }
   };
 
+  const handleSessionUpdateSubmit = async (values: RecoverySessionInput) => {
+    setServerError('');
+    try {
+      const res = await cycleaApi.updateRecoveryPassword(values.newPassword);
+      clearPasswordRecovery();
+      setInfoMessage(res.message);
+      setPhase('done');
+    } catch (err) {
+      setServerError(
+        err instanceof ApiError
+          ? err.message
+          : 'Impossible de mettre à jour votre mot de passe.'
+      );
+    }
+  };
+
   return (
     <OnboardingShell stepIndex={3} totalSteps={5}>
       <motion.div
@@ -79,7 +131,7 @@ export function ForgotPasswordScreen() {
         animate={{ opacity: 1, y: 0 }}
         transition={CYCLEA_MOTION.screenTransition}
       >
-        <GlassCard className="p-6 sm:p-8">
+        <GlassCard variant="frosted" className="p-5 sm:p-8">
           <p className="text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
             Récupération du compte
           </p>
@@ -107,7 +159,7 @@ export function ForgotPasswordScreen() {
               className="mt-5 space-y-4"
             >
               <p className="text-sm leading-relaxed text-[#4C5066] dark:text-[#DCE2EC]">
-                Saisissez l’adresse e-mail associée à votre compte CYCLEA afin de préparer un code de vérification à usage unique.
+                Saisissez l’adresse e-mail de votre compte CYCLEA pour recevoir un lien sécurisé de réinitialisation.
               </p>
 
               <GlassInput
@@ -126,7 +178,7 @@ export function ForgotPasswordScreen() {
                 loading={requestForm.formState.isSubmitting}
                 icon={<ArrowRight className="h-4 w-4" />}
               >
-                Préparer le code de vérification
+                Envoyer le lien de réinitialisation
               </GlassButton>
 
               <div className="flex items-center justify-between pt-1">
@@ -156,9 +208,9 @@ export function ForgotPasswordScreen() {
             >
               {infoMessage && (
                 <GlassCard variant="inset" className="p-3.5 text-xs leading-relaxed text-[#20212B] dark:text-[#F8F7FC]">
-                  <p className="font-medium">{infoMessage}</p>
+                  <p className="font-semibold">{infoMessage}</p>
                   <p className="mt-1 text-[#4C5066] dark:text-[#DCE2EC]">
-                    En environnement local sans serveur e-mail SMTP, le code temporaire est journalisé côté serveur.
+                    Cliquez directement sur le lien reçu par e-mail ou saisissez le code de vérification ci-dessous.
                   </p>
                 </GlassCard>
               )}
@@ -173,7 +225,7 @@ export function ForgotPasswordScreen() {
               />
 
               <GlassInput
-                label="Code de vérification (6 caractères)"
+                label="Code reçu par e-mail (6 chiffres)"
                 placeholder="Ex. 482910"
                 autoComplete="one-time-code"
                 leftIcon={<KeyRound className="h-4 w-4" />}
@@ -215,7 +267,7 @@ export function ForgotPasswordScreen() {
                   onClick={() => setPhase('request')}
                   className="min-h-[44px] text-xs font-semibold text-[#4C5066] dark:text-[#DCE2EC] hover:text-[#20212B] dark:hover:text-[#F8F7FC] cursor-pointer"
                 >
-                  Demander un autre code
+                  Renvoyer un lien
                 </button>
                 <button
                   type="button"
@@ -228,6 +280,49 @@ export function ForgotPasswordScreen() {
             </form>
           )}
 
+          {phase === 'session_update' && (
+            <form
+              onSubmit={sessionUpdateForm.handleSubmit(handleSessionUpdateSubmit)}
+              noValidate
+              className="mt-5 space-y-4"
+            >
+              <GlassCard variant="inset" className="p-3.5 text-xs leading-relaxed text-[#20212B] dark:text-[#F8F7FC]">
+                <p className="font-semibold">Lien de récupération vérifié</p>
+                <p className="mt-1 text-[#4C5066] dark:text-[#DCE2EC]">
+                  Choisissez votre nouveau mot de passe pour sécuriser votre compte CYCLEA.
+                </p>
+              </GlassCard>
+
+              <GlassInput
+                label="Nouveau mot de passe"
+                type="password"
+                placeholder="8 caractères min., majuscule, minuscule, chiffre"
+                autoComplete="new-password"
+                leftIcon={<Lock className="h-4 w-4" />}
+                error={sessionUpdateForm.formState.errors.newPassword?.message}
+                {...sessionUpdateForm.register('newPassword')}
+              />
+
+              <GlassInput
+                label="Confirmer le nouveau mot de passe"
+                type="password"
+                autoComplete="new-password"
+                leftIcon={<Lock className="h-4 w-4" />}
+                error={sessionUpdateForm.formState.errors.confirmNewPassword?.message}
+                {...sessionUpdateForm.register('confirmNewPassword')}
+              />
+
+              <GlassButton
+                type="submit"
+                fullWidth
+                loading={sessionUpdateForm.formState.isSubmitting}
+                icon={<ArrowRight className="h-4 w-4" />}
+              >
+                Enregistrer le nouveau mot de passe
+              </GlassButton>
+            </form>
+          )}
+
           {phase === 'done' && (
             <div className="mt-6 space-y-5">
               <GlassCard variant="inset" className="flex items-start gap-3 p-4 text-sm text-[#20212B] dark:text-[#F8F7FC]">
@@ -237,8 +332,12 @@ export function ForgotPasswordScreen() {
                 <p className="font-medium pt-1">{infoMessage}</p>
               </GlassCard>
 
-              <GlassButton fullWidth onClick={() => goTo('login')} icon={<ArrowRight className="h-4 w-4" />}>
-                Me connecter maintenant
+              <GlassButton
+                fullWidth
+                onClick={() => goTo('login')}
+                icon={<ArrowRight className="h-4 w-4" />}
+              >
+                Accéder à mon espace
               </GlassButton>
             </div>
           )}

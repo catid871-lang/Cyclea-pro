@@ -152,3 +152,138 @@
     scroll-behavior: auto !important;
   }
 }
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-text-scale="large"] {
+  font-size: 17px;
+}
+
+html[data-text-scale="xlarge"] {
+  font-size: 18.5px;
+}
+
+html[data-high-contrast="true"] .cyclea-frost-card,
+html[data-high-contrast="true"] .cyclea-smoked-card {
+  border-color: rgba(32, 33, 43, 0.45);
+  background: rgba(248, 247, 252, 0.88);
+}
+
+html.dark[data-high-contrast="true"] .cyclea-frost-card,
+html.dark[data-high-contrast="true"] .cyclea-smoked-card {
+  border-color: rgba(248, 247, 252, 0.65);
+  background: rgba(17, 19, 34, 0.88);
+}
+
+@keyframes madovaOrbitRotate {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes madovaPulseBreath {
+  0%, 100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+@keyframes madovaSweepHorizontal {
+  0% {
+    transform: translateX(-22%) scaleY(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateX(22%) scaleY(1.12);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(-22%) scaleY(1);
+    opacity: 0.55;
+  }
+}
+
+@keyframes madovaSweepVertical {
+  0% {
+    transform: translateY(-22%) scaleX(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateY(22%) scaleX(1.12);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-22%) scaleX(1);
+    opacity: 0.55;
+  }
+}
+
+@keyframes madovaUnderlineDraw {
+  from {
+    transform: scaleX(0);
+    opacity: 0.35;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes madovaSegmentReveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.madova-aura-ring-mask {
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.madova-orbit-spin {
+  animation: madovaOrbitRotate 5.5s linear infinite;
+}
+
+.madova-orbit-pulse {
+  animation: madovaPulseBreath 2.6s ease-in-out infinite;
+}
+
+.madova-edge-sweep-x {
+  animation: madovaSweepHorizontal 3.4s ease-in-out infinite;
+}
+
+.madova-edge-sweep-y {
+  animation: madovaSweepVertical 3.8s ease-in-out infinite;
+}
+
+.madova-underline-draw {
+  transform-origin: left center;
+  animation: madovaUnderlineDraw 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.madova-segment-reveal {
+  animation: madovaSegmentReveal 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

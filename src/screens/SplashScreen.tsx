@@ -10,18 +10,18 @@ import { GlassCard } from '../components/ui/GlassCard';
 import { IconBadge } from '../components/ui/IconBadge';
 
 export function SplashScreen() {
-  const { goTo, hasSavedProgress, draft } = useOnboarding();
-  const [status, setStatus] = useState<'checking' | 'ready' | 'error'>('checking');
+  const { goTo, hasSavedProgress, draft, authLoading, authError, user } = useOnboarding();
+  const [healthStatus, setHealthStatus] = useState<'checking' | 'ready' | 'error'>('checking');
   const [errorMsg, setErrorMsg] = useState<string>('');
 
   const runBootstrap = async () => {
-    setStatus('checking');
+    setHealthStatus('checking');
     setErrorMsg('');
     try {
       await cycleaApi.checkHealth();
-      setStatus('ready');
+      setHealthStatus('ready');
     } catch {
-      setStatus('error');
+      setHealthStatus('error');
       setErrorMsg('Impossible de joindre le service CYCLEA. Vérifiez votre connexion.');
     }
   };
@@ -32,11 +32,11 @@ export function SplashScreen() {
       .checkHealth()
       .then(() => {
         if (!active) return;
-        setStatus('ready');
+        setHealthStatus('ready');
       })
       .catch(() => {
         if (!active) return;
-        setStatus('error');
+        setHealthStatus('error');
         setErrorMsg('Impossible de joindre le service CYCLEA. Vérifiez votre connexion.');
       });
     return () => {
@@ -44,20 +44,38 @@ export function SplashScreen() {
     };
   }, []);
 
+  const ready = healthStatus === 'ready' && !authLoading;
+
   useEffect(() => {
-    if (status !== 'ready') return;
+    if (!ready || user) return;
+    if (authError) {
+      goTo('login');
+      return;
+    }
     const timer = window.setTimeout(() => {
-      if (hasSavedProgress && draft.currentScreen !== 'splash' && draft.currentScreen !== 'welcome') {
+      if (
+        hasSavedProgress &&
+        draft.currentScreen !== 'splash' &&
+        draft.currentScreen !== 'welcome'
+      ) {
         goTo(draft.currentScreen);
       } else {
         goTo('welcome');
       }
-    }, 1500);
+    }, 900);
     return () => window.clearTimeout(timer);
-  }, [draft.currentScreen, goTo, hasSavedProgress, status]);
+  }, [authError, draft.currentScreen, goTo, hasSavedProgress, ready, user]);
 
   const handleContinueNow = () => {
-    if (hasSavedProgress && draft.currentScreen !== 'splash' && draft.currentScreen !== 'welcome') {
+    if (authError) {
+      goTo('login');
+      return;
+    }
+    if (
+      hasSavedProgress &&
+      draft.currentScreen !== 'splash' &&
+      draft.currentScreen !== 'welcome'
+    ) {
       goTo(draft.currentScreen);
     } else {
       goTo('welcome');
@@ -92,7 +110,7 @@ export function SplashScreen() {
           </p>
 
           <div className="mt-8">
-            {status === 'checking' && (
+            {(healthStatus === 'checking' || authLoading) && (
               <div className="space-y-3" aria-live="polite">
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#DCE2EC] dark:bg-[#1B1E36] border border-[#FFFFFF]/80 dark:border-[#F8F7FC]/20">
                   <motion.div
@@ -103,12 +121,12 @@ export function SplashScreen() {
                   />
                 </div>
                 <p className="text-xs font-medium text-[#4C5066] dark:text-[#DCE2EC]">
-                  Initialisation sécurisée en cours…
+                  Restauration sécurisée de votre session…
                 </p>
               </div>
             )}
 
-            {status === 'ready' && (
+            {ready && !user && (
               <div className="space-y-4">
                 <GlassButton
                   fullWidth
@@ -122,7 +140,7 @@ export function SplashScreen() {
               </div>
             )}
 
-            {status === 'error' && (
+            {healthStatus === 'error' && (
               <div className="space-y-4" role="alert">
                 <p className="text-xs font-semibold text-[#6B3354] dark:text-[#F2C6DE]">
                   {errorMsg}

@@ -1,8 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, ArrowRight, Check, Lock, Mail, User } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Lock,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
 import { registerSchema, type RegisterInput } from '../shared/validation';
 import { ApiError } from '../services/api';
 import { useOnboarding } from '../context/OnboardingContext';
@@ -10,14 +20,36 @@ import { CYCLEA_MOTION } from '../design/tokens';
 import { GlassButton } from '../components/ui/GlassButton';
 import { GlassCard } from '../components/ui/GlassCard';
 import { GlassInput } from '../components/ui/GlassInput';
+import { GoogleAuthButton } from '../components/ui/GoogleAuthButton';
+import { IconBadge } from '../components/ui/IconBadge';
 import { OnboardingShell } from '../components/ui/OnboardingShell';
 import { PrivacySheet } from '../components/ui/PrivacySheet';
 
 export function SignUpScreen() {
-  const { draft, updateDraft, registerUser, goTo } = useOnboarding();
+  const {
+    draft,
+    authError,
+    clearAuthError,
+    updateDraft,
+    registerUser,
+    resendConfirmationEmail,
+    loginWithGoogle,
+    goTo,
+  } = useOnboarding();
+
   const [serverError, setServerError] = useState<string>('');
   const [isEmailConflict, setIsEmailConflict] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [confirmationEmail, setConfirmationEmail] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
+  const [resendFeedback, setResendFeedback] = useState('');
+
+  useEffect(() => {
+    if (authError) {
+      setServerError(authError);
+    }
+  }, [authError]);
 
   const {
     register,
@@ -46,10 +78,14 @@ export function SignUpScreen() {
 
   const onSubmit = async (values: RegisterInput) => {
     setServerError('');
+    clearAuthError();
     setIsEmailConflict(false);
     updateDraft({ firstName: values.firstName, email: values.email });
     try {
-      await registerUser(values);
+      const outcome = await registerUser(values);
+      if (outcome.requiresEmailConfirmation) {
+        setConfirmationEmail(outcome.email);
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setServerError(err.message);
@@ -60,6 +96,127 @@ export function SignUpScreen() {
     }
   };
 
+  const handleGoogleContinue = async () => {
+    setServerError('');
+    clearAuthError();
+    setGoogleLoading(true);
+    try {
+      await loginWithGoogle();
+    } catch (err) {
+      setGoogleLoading(false);
+      setServerError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de lancer la connexion Google pour le moment.'
+      );
+    }
+  };
+
+  const handleResend = async () => {
+    if (!confirmationEmail || resending) return;
+    setResending(true);
+    setResendFeedback('');
+    setServerError('');
+    try {
+      await resendConfirmationEmail(confirmationEmail);
+      setResendFeedback('Un nouvel e-mail de confirmation vient d’être envoyé.');
+    } catch (err) {
+      setServerError(
+        err instanceof ApiError
+          ? err.message
+          : 'Impossible de renvoyer l’e-mail pour le moment.'
+      );
+    } finally {
+      setResending(false);
+    }
+  };
+
+  if (confirmationEmail) {
+    return (
+      <OnboardingShell stepIndex={3} totalSteps={5}>
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={CYCLEA_MOTION.screenTransition}
+        >
+          <GlassCard variant="frosted" className="p-6 sm:p-8 space-y-5">
+            <div className="flex items-start gap-3.5">
+              <IconBadge size="md" tone="glacier">
+                <Mail className="h-5 w-5 opacity-100" aria-hidden="true" />
+              </IconBadge>
+              <div>
+                <p className="text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
+                  Confirmation requise
+                </p>
+                <h1 className="mt-1 font-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-[#20212B] dark:text-[#F8F7FC]">
+                  Vérifiez votre boîte mail
+                </h1>
+              </div>
+            </div>
+
+            <p className="text-sm leading-relaxed text-[#4C5066] dark:text-[#DCE2EC]">
+              Un lien de confirmation vient d’être envoyé à{' '}
+              <span className="font-semibold text-[#20212B] dark:text-[#F8F7FC]">
+                {confirmationEmail}
+              </span>
+              . Ouvrez ce lien pour activer votre espace privé CYCLEA.
+            </p>
+
+            {serverError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-2xl border border-[#6B3354] dark:border-[#EBA8D1] bg-[#FAECF4] dark:bg-[#1B1E36] p-4 text-sm text-[#20212B] dark:text-[#F8F7FC]"
+              >
+                <AlertCircle
+                  className="h-4 w-4 shrink-0 mt-0.5 opacity-100 text-[#6B3354] dark:text-[#EBA8D1]"
+                  aria-hidden="true"
+                />
+                <p className="font-semibold">{serverError}</p>
+              </div>
+            )}
+
+            {resendFeedback && (
+              <GlassCard variant="inset" className="flex items-center gap-2.5 p-3.5 text-xs font-semibold text-[#20212B] dark:text-[#F8F7FC]">
+                <CheckCircle2 className="h-4 w-4 shrink-0 opacity-100 text-[#3B6488] dark:text-[#B9DDF2]" />
+                <span>{resendFeedback}</span>
+              </GlassCard>
+            )}
+
+            <div className="space-y-3 pt-1">
+              <GlassButton
+                fullWidth
+                onClick={() => goTo('login')}
+                icon={<ArrowRight className="h-4 w-4" />}
+              >
+                J’ai confirmé · Me connecter
+              </GlassButton>
+
+              <GlassButton
+                fullWidth
+                variant="secondary"
+                loading={resending}
+                onClick={handleResend}
+                icon={<RefreshCw className="h-4 w-4" />}
+              >
+                Renvoyer l’e-mail de confirmation
+              </GlassButton>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => setConfirmationEmail(null)}
+                  className="min-h-[44px] px-3 text-xs font-semibold text-[#4C5066] dark:text-[#DCE2EC] hover:text-[#20212B] dark:hover:text-[#F8F7FC] cursor-pointer"
+                >
+                  Modifier l’adresse e-mail
+                </button>
+              </div>
+            </div>
+          </GlassCard>
+        </motion.div>
+      </OnboardingShell>
+    );
+  }
+
   return (
     <OnboardingShell stepIndex={3} totalSteps={5}>
       <motion.div
@@ -67,15 +224,22 @@ export function SignUpScreen() {
         animate={{ opacity: 1, y: 0 }}
         transition={CYCLEA_MOTION.screenTransition}
       >
-        <GlassCard className="p-6 sm:p-8">
-          <p className="text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
-            Étape 3 · Création de compte
-          </p>
-          <h1 className="mt-1.5 font-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-[#20212B] dark:text-[#F8F7FC]">
-            Créez votre espace privé
-          </h1>
-          <p className="mt-1.5 text-sm text-[#4C5066] dark:text-[#DCE2EC]">
-            Vos données personnelles et vos préférences resteront protégées.
+        <GlassCard variant="frosted" className="p-5 sm:p-8">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-[#3B6488] dark:text-[#B9DDF2]">
+                Étape 3 · Création de compte
+              </p>
+              <h1 className="mt-1.5 font-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-[#20212B] dark:text-[#F8F7FC]">
+                Créez votre espace privé
+              </h1>
+            </div>
+            <IconBadge size="sm" tone="lavender" className="hidden sm:flex shrink-0">
+              <ShieldCheck className="h-4.5 w-4.5 opacity-100" aria-hidden="true" />
+            </IconBadge>
+          </div>
+          <p className="mt-1.5 text-sm leading-relaxed text-[#4C5066] dark:text-[#DCE2EC]">
+            Un accès chiffré et strictement personnel pour protéger vos données de cycle.
           </p>
 
           {serverError && (
@@ -104,7 +268,24 @@ export function SignUpScreen() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-6 space-y-4">
+          <div className="mt-6 space-y-4">
+            <GoogleAuthButton
+              onClick={handleGoogleContinue}
+              loading={googleLoading}
+              disabled={isSubmitting}
+              label="Continuer avec Google"
+            />
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-1 border-t border-[#FFFFFF]/80 dark:border-[#F8F7FC]/18" />
+              <span className="px-3 text-xs font-medium text-[#4C5066] dark:text-[#DCE2EC]">
+                ou avec votre e-mail
+              </span>
+              <div className="flex-1 border-t border-[#FFFFFF]/80 dark:border-[#F8F7FC]/18" />
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-4 space-y-4">
             <GlassInput
               label="Prénom"
               placeholder="Ex. Camille"
@@ -224,6 +405,7 @@ export function SignUpScreen() {
                 type="submit"
                 fullWidth
                 loading={isSubmitting}
+                disabled={googleLoading}
                 icon={<ArrowRight className="h-4 w-4" />}
               >
                 Créer mon compte

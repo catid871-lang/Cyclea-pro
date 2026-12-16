@@ -1,12 +1,6 @@
+import { ArrowRight, CheckCircle2, Download, LogOut, SlidersHorizontal, UserCog } from 'lucide-react';
 import { useState } from 'react';
 import { motion } from 'motion/react';
-import {
-  CheckCircle2,
-  Download,
-  LogOut,
-  SlidersHorizontal,
-  UserCog,
-} from 'lucide-react';
 import { useOnboarding } from '../context/OnboardingContext';
 import { CYCLEA_MOTION } from '../design/tokens';
 import { GlassButton } from '../components/ui/GlassButton';
@@ -29,7 +23,7 @@ const REGULARITY_TEXT: Record<string, string> = {
 };
 
 export function CompletedScreen() {
-  const { user, goTo, logoutUser, exportMyData } = useOnboarding();
+  const { user, goTo, enterMainApp, logoutUser, exportMyData } = useOnboarding();
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
 
@@ -154,39 +148,49 @@ export function CompletedScreen() {
             </p>
           )}
 
-          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="mt-6 space-y-3">
             <GlassButton
-              variant="secondary"
-              onClick={() => goTo('personalization')}
-              icon={<UserCog className="h-4 w-4" />}
+              fullWidth
+              onClick={() => enterMainApp('ce_mois')}
+              icon={<ArrowRight className="h-4 w-4" />}
             >
-              Modifier profil & cycle
+              Ouvrir mon espace CYCLEA
             </GlassButton>
-            <GlassButton
-              variant="secondary"
-              onClick={() => goTo('final_setup')}
-              icon={<SlidersHorizontal className="h-4 w-4" />}
-            >
-              Modifier préférences
-            </GlassButton>
-          </div>
 
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <GlassButton
-              variant="secondary"
-              loading={exporting}
-              onClick={handleExport}
-              icon={<Download className="h-4 w-4" />}
-            >
-              Exporter mes données
-            </GlassButton>
-            <GlassButton
-              variant="ghost"
-              onClick={logoutUser}
-              icon={<LogOut className="h-4 w-4" />}
-            >
-              Se déconnecter
-            </GlassButton>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <GlassButton
+                variant="secondary"
+                onClick={() => goTo('personalization')}
+                icon={<UserCog className="h-4 w-4" />}
+              >
+                Modifier profil & cycle
+              </GlassButton>
+              <GlassButton
+                variant="secondary"
+                onClick={() => goTo('final_setup')}
+                icon={<SlidersHorizontal className="h-4 w-4" />}
+              >
+                Modifier préférences
+              </GlassButton>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <GlassButton
+                variant="secondary"
+                loading={exporting}
+                onClick={handleExport}
+                icon={<Download className="h-4 w-4" />}
+              >
+                Exporter mes données
+              </GlassButton>
+              <GlassButton
+                variant="ghost"
+                onClick={logoutUser}
+                icon={<LogOut className="h-4 w-4" />}
+              >
+                Se déconnecter
+              </GlassButton>
+            </div>
           </div>
         </GlassCard>
       </motion.div>
